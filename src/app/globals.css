@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+@theme {
+  --color-surface: #0d0f12;
+  --color-panel: #15181e;
+  --color-tint: #1b2028;
+  --color-inset: #232832;
+  --color-ink: #f3f2ee;
+  --color-muted: #a0a6b1;
+  --color-divider: #303641;
+  --color-outline: #686f7d;
+  --color-primary: #8bb4ff;
+  --color-primary-fill: #2563eb;
+  --color-primary-hover: #2158d0;
+  --color-primary-soft: #132036;
+  --color-success: #4ade80;
+  --color-success-soft: #102319;
+  --color-warning: #f5b841;
+  --color-warning-soft: #2b2115;
+  --color-error: #fda4af;
+  --color-error-soft: #341c23;
+  --font-sans: "Instrument Sans Variable", system-ui, sans-serif;
+  --font-display: "Red Hat Text Variable", system-ui, sans-serif;
+  --font-mono: "Red Hat Mono Variable", ui-monospace, monospace;
+}
+
+@layer base {
+  html { color-scheme: dark; }
+
+  body {
+    @apply bg-surface font-sans leading-relaxed text-ink antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 3px;
+  }
+
+  h1, h2 {
+    @apply font-display font-semibold text-balance tracking-[-0.02em];
+  }
+
+  h1 { @apply text-[1.875rem] leading-tight sm:text-4xl; }
+  h2 { @apply text-lg leading-snug; }
+}
+
+@layer components {
+  .page-frame { @apply mx-auto w-full max-w-[46rem] px-4 py-8 sm:px-8 sm:py-12; }
+  .panel { @apply rounded-[14px] border border-divider bg-panel p-4 sm:p-6; }
+
+  .control {
+    @apply min-h-11 w-full min-w-0 rounded-lg border border-outline bg-surface px-3.5 py-2.5 text-base leading-6 placeholder:text-muted;
+  }
+
+  .button {
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2 text-center text-sm font-semibold leading-5 disabled:cursor-default;
+  }
+
+  .button-primary {
+    @apply bg-primary-fill text-white hover:bg-primary-hover active:bg-primary-hover disabled:bg-inset disabled:text-muted;
+  }
+
+  .button-secondary {
+    @apply border border-outline bg-panel text-ink hover:border-primary hover:bg-tint disabled:border-divider disabled:bg-tint disabled:text-muted;
+  }
+
+  .button-quiet { @apply text-muted hover:bg-tint hover:text-ink; }
+
+  .disclosure > summary {
+    @apply flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-lg py-2 font-semibold;
+  }
+
+  .disclosure > summary::-webkit-details-marker { display: none; }
+  .disclosure[open] > summary .disclosure-icon { rotate: 180deg; }
+
+  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    .button, .nav-link, .case-row {
+      transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .save-feedback {
+      animation: feedback-in 160ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+  }
+}
+
+@keyframes feedback-in {
+  from { opacity: 0.62; }
+  to { opacity: 1; }
+}

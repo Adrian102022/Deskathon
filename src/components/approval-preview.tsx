@@ -1,0 +1,64 @@
+"use client";
+
+import { ArrowRight } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+import { decideApproval } from "@/app/expediente-actions";
+
+export function ApprovalPreview({ binding, reviewAvailable = true }: Readonly<{
+  binding?: { caseId: string; actionId: string; revision: number; approvalId: string };
+  reviewAvailable?: boolean;
+}>) {
+  const router = useRouter();
+  const [reviewed, setReviewed] = useState(false);
+  const [message, setMessage] = useState("");
+  const [pending, startTransition] = useTransition();
+
+  function record(decision: "approved" | "rejected") {
+    if (!binding || (decision === "approved" && (!reviewed || !reviewAvailable))) return;
+    setMessage("");
+    startTransition(async () => {
+      try {
+        const result = await decideApproval({ ...binding, decision });
+        if (result.saved) router.refresh();
+        else setMessage(result.error ?? "No se pudo registrar la decisión.");
+      } catch {
+        setMessage("No se pudo confirmar la decisión. Recarga el expediente antes de volver a intentarlo.");
+      }
+    });
+  }
+
+  return (
+    <form className="panel space-y-5" onSubmit={(event) => {
+      event.preventDefault();
+      if (!reviewed) return;
+      if (binding) record("approved");
+      else router.push("/completado");
+    }}>
+      <h2>{binding ? "Tu decisión" : "Antes de continuar"}</h2>
+      <p className="text-muted">
+        {binding ? "Autorizar guarda tu permiso para esta acción. El trámite aún estará pendiente de ejecución." : "Esta revisión es de ejemplo. La confirmación solo abre la vista del resultado."}
+      </p>
+      {reviewAvailable && <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-outline bg-tint p-4 text-base font-medium">
+        <input
+          type="checkbox"
+          className="mt-0.5 size-5 shrink-0 accent-primary-fill"
+          checked={reviewed}
+          disabled={pending}
+          onChange={(event) => setReviewed(event.currentTarget.checked)}
+        />
+        {binding ? "Revisé a quién va dirigida la acción, los datos y los archivos incluidos." : "Ya revisé el expediente de ejemplo."}
+      </label>}
+      <div className="flex flex-col gap-3 border-t border-divider pt-5 sm:flex-row sm:justify-between">
+        {binding
+          ? <button type="button" disabled={pending} className="button button-secondary" onClick={() => record("rejected")}>Rechazar esta acción</button>
+          : <Link href="/ejecucion" className="button button-quiet">Volver al expediente</Link>}
+        {reviewAvailable && <button type="submit" disabled={!reviewed || pending} className="button button-primary">
+          {binding ? pending ? "Guardando…" : "Autorizar esta acción" : "Ver resultado de ejemplo"} <ArrowRight size={16} aria-hidden="true" />
+        </button>}
+      </div>
+      {message && <p role="alert" className="save-feedback rounded-lg bg-error-soft p-3 text-sm text-error">{message}</p>}
+    </form>
+  );
+}

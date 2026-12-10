@@ -1,0 +1,607 @@
+<!DOCTYPE html><html lang="es"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ejecución de trámite — ExpedIA</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'background': '#0D0F12',
+        'on-background': '#F3F2EE',
+        'surface': '#15181E',
+        'on-surface': '#F3F2EE',
+        'surface-secondary': '#1B2028',
+        'on-surface-secondary': '#F3F2EE',
+        'on-surface-muted': '#9499A3',
+        'on-surface-subtle': '#6B7280',
+        'primary': '#2563EB',
+        'on-primary': '#FFFFFF',
+        'electric': '#3B82F6',
+        'on-electric': '#071327',
+        'primary-tint': '#132036',
+        'on-primary-tint': '#8BB4FF',
+        'verified': '#22C55E',
+        'on-verified': '#052010',
+        'verified-tint': '#102319',
+        'on-verified-tint': '#4ADE80',
+        'attention-tint': '#241D14',
+        'on-attention-tint': '#F5B841',
+        'error': '#EF4444',
+        'on-error': '#1C1C1C',
+        'outline': '#232832',
+        'outline-strong': '#323946',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '14px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        '2xl': '32px',
+        '3xl': '48px',
+      },
+      fontFamily: {
+        'headline': ['"Red Hat Text"', 'sans-serif'],
+        'title': ['"Red Hat Text"', 'sans-serif'],
+        'body': ['"Radio Canada Big"', 'sans-serif'],
+        'label': ['"Radio Canada Big"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.4px', fontWeight: '600' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'title-sm': ['15px', { lineHeight: '21px', letterSpacing: '-0.1px', fontWeight: '500' }],
+        'body-md': ['15px', { lineHeight: '23px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '19px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'mono-xs': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'press': '90ms',
+        'message-enter': '220ms',
+        'expand': '180ms',
+      },
+      transitionDelay: {
+        'press': '0ms',
+        'message-enter': '0ms',
+        'expand': '0ms',
+      },
+      transitionTimingFunction: {
+        'press': 'ease-out',
+        'message-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'expand': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600&amp;family=Red+Hat+Text:wght@500;600;700&amp;family=Source+Code+Pro:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+
+    @keyframes messageEnter {
+      from {
+        opacity: 0;
+        transform: translateY(6px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @keyframes pulseRing {
+      0%, 100% {
+        opacity: 0.9;
+        transform: scale(1);
+      }
+      50% {
+        opacity: 0.35;
+        transform: scale(1.45);
+      }
+    }
+
+    .animate-message-enter {
+      animation: messageEnter 220ms cubic-bezier(0.2, 0, 0, 1) both;
+    }
+
+    .animate-pulse-ring {
+      animation: pulseRing 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+
+    .details-panel {
+      display: grid;
+      grid-template-rows: 0fr;
+      transition: grid-template-rows 180ms cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    .details-panel[data-open="true"] {
+      grid-template-rows: 1fr;
+    }
+
+    .details-inner {
+      overflow: hidden;
+      opacity: 0;
+      transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    .details-panel[data-open="true"] .details-inner {
+      opacity: 1;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .animate-message-enter,
+      .animate-pulse-ring {
+        animation: none;
+      }
+      .details-panel,
+      .details-inner {
+        transition: none;
+      }
+    }
+  </style>
+</head>
+<body class="bg-background text-on-background font-body antialiased selection:bg-primary-tint selection:text-on-primary-tint">
+
+  <div class="min-h-[884px] flex flex-col justify-between bg-background" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Discreet Top Navigation -->
+    <header class="sticky top-0 z-20 bg-background border-b border-outline">
+      <div class="max-w-2xl mx-auto px-lg md:px-2xl h-14 flex items-center justify-between gap-md">
+        <div class="flex items-center gap-sm min-w-0">
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Volver a mis trámites" class="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT bg-transparent text-on-surface-muted border border-transparent transition-transform transition-colors duration-press ease-press hover:bg-surface-secondary hover:text-on-surface active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric">
+            <span class="material-symbols-outlined text-[18px]" style="font-variation-settings: &#39;wght&#39; 300;" aria-hidden="true">arrow_back</span>
+          </button>
+          <span class="font-headline text-title-sm text-on-background">ExpedIA</span>
+          <span class="text-on-surface-muted select-none" aria-hidden="true">/</span>
+          <span class="font-mono text-mono-xs text-on-surface-muted tabular-nums">EXP-2026-0418</span>
+        </div>
+
+        <div class="flex items-center gap-xs shrink-0">
+          <span id="header-status-badge" data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" role="status" class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-attention-tint text-on-attention-tint border border-outline transition-colors duration-message-enter">
+            <span class="material-symbols-outlined text-[14px]" style="font-variation-settings: &#39;wght&#39; 400;" aria-hidden="true">pending</span>
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">Tu turno</span>
+          </span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Central Column -->
+    <main class="flex-1 w-full max-w-2xl mx-auto px-lg md:px-2xl pt-xl md:pt-2xl pb-3xl">
+
+      <!-- Procedure Header & Progress -->
+      <section aria-labelledby="procedure-title" class="mb-2xl pb-xl border-b border-outline">
+        <div class="flex flex-col gap-sm">
+          <div class="flex items-center justify-between gap-md">
+            <span class="font-label text-label-sm text-on-surface-muted">Trámite en curso</span>
+            <span id="progress-counter" class="font-mono text-mono-xs text-on-surface-muted tabular-nums">2 / 5 completados</span>
+          </div>
+
+          <h1 id="procedure-title" data-component-id="typography-display" data-component-type="typography" data-component-variant="display" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-background text-balance">Alta de autónomo y declaración censal</h1>
+
+          <p class="font-body text-body-sm text-on-surface-muted text-pretty">
+            Agencia Tributaria (Modelo 036) y Seguridad Social (RETA)
+          </p>
+
+          <!-- Minimal Progress Indicator -->
+          <div class="mt-sm flex flex-col gap-xs">
+            <div class="w-full h-0.5 bg-outline rounded-full overflow-hidden" role="progressbar" aria-valuenow="45" aria-valuemin="0" aria-valuemax="100" aria-label="Progreso del trámite">
+              <div id="progress-bar-fill" class="h-full w-full bg-electric transition-transform duration-message-enter ease-message-enter" style="transform: scaleX(0.45); transform-origin: left;"></div>
+            </div>
+            <div class="flex items-center justify-between gap-md pt-xs">
+              <div class="flex items-center gap-sm">
+                <span class="relative flex items-center justify-center w-2 h-2" aria-hidden="true">
+                  <span id="agent-pulse-ring" class="absolute inset-0 rounded-full bg-electric animate-pulse-ring"></span>
+                  <span class="relative w-1.5 h-1.5 rounded-full bg-electric"></span>
+                </span>
+                <span id="agent-activity-label" class="font-label text-label-sm text-on-primary-tint">
+                  Esperando tu confirmación en el paso 3
+                </span>
+              </div>
+              <span class="font-mono text-mono-xs text-on-surface-muted tabular-nums">12:18</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Minimalist Vertical Timeline & Conversational Updates -->
+      <section aria-label="Línea temporal del trámite" class="relative">
+
+        <ol id="timeline-list" class="flex flex-col gap-xl">
+
+          <!-- STEP 1: Completed (Verified) -->
+          <li class="relative pl-xl md:pl-2xl animate-message-enter">
+            <!-- Vertical rail -->
+            <span class="absolute left-2 top-6 -bottom-xl w-px bg-outline" aria-hidden="true"></span>
+            <!-- Node icon -->
+            <span class="absolute left-0 top-0.5 w-4 h-4 rounded-full bg-verified-tint border border-outline flex items-center justify-center text-on-verified-tint" aria-hidden="true">
+              <span class="material-symbols-outlined text-[13px]" style="font-variation-settings: &#39;wght&#39; 500;">check</span>
+            </span>
+
+            <div class="flex flex-col gap-sm">
+              <div class="flex items-baseline justify-between gap-md">
+                <h2 class="font-headline text-title-sm text-on-background">Verificación de identidad y certificado</h2>
+                <span class="font-mono text-mono-xs text-on-surface-muted tabular-nums shrink-0">12:04</span>
+              </div>
+
+              <p data-component-id="typography-body" data-component-type="typography" data-component-variant="body" data-design-text-token="body-md" class="font-body text-body-md text-on-surface text-pretty max-w-prose">He validado tu certificado FNMT y comprobado en la Seguridad Social que no constan deudas ni altas previas incompatibles.</p>
+
+              <!-- Expandable Findings & Reviewed Documents -->
+              <div class="flex flex-col items-start">
+                <button type="button" data-expand-target="details-step-1" aria-expanded="false" class="inline-flex items-center gap-xs py-xs text-on-surface-muted hover:text-on-surface transition-colors duration-press active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric rounded-sm">
+                  <span class="material-symbols-outlined text-[15px] transition-transform duration-expand" style="font-variation-settings: &#39;wght&#39; 300;" aria-hidden="true">chevron_right</span>
+                  <span class="font-label text-label-sm">2 documentos revisados</span>
+                </button>
+
+                <div id="details-step-1" class="details-panel w-full" data-open="false">
+                  <div class="details-inner">
+                    <ul class="mt-xs pt-sm border-t border-outline flex flex-col gap-sm">
+                      <li class="flex items-center justify-between gap-md">
+                        <div class="flex items-center gap-sm min-w-0">
+                          <span class="material-symbols-outlined text-[15px] text-on-surface-muted shrink-0" style="font-variation-settings: &#39;wght&#39; 300;" aria-hidden="true">description</span>
+                          <span class="font-body text-body-sm text-on-surface truncate">Certificado digital FNMT</span>
+                        </div>
+                        <span class="font-label text-label-sm text-on-verified-tint shrink-0">Verificado</span>
+                      </li>
+                      <li class="flex items-center justify-between gap-md">
+                        <div class="flex items-center gap-sm min-w-0">
+                          <span class="material-symbols-outlined text-[15px] text-on-surface-muted shrink-0" style="font-variation-settings: &#39;wght&#39; 300;" aria-hidden="true">fact_check</span>
+                          <span class="font-body text-body-sm text-on-surface truncate">Informe de vida laboral (TGSS)</span>
+                        </div>
+                        <span class="font-label text-label-sm text-on-verified-tint shrink-0">Verificado</span>
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </li>
+
+          <!-- STEP 2: Completed (Verified) -->
+          <li class="relative pl-xl md:pl-2xl animate-message-enter" style="animation-delay: 60ms;">
+            <span class="absolute left-2 top-6 -bottom-xl w-px bg-outline" aria-hidden="true"></span>
+            <span class="absolute left-0 top-0.5 w-4 h-4 rounded-full bg-verified-tint border border-outline flex items-center justify-center text-on-verified-tint" aria-hidden="true">
+              <span class="material-symbols-outlined text-[13px]" style="font-variation-settings: &#39;wght&#39; 500;">check</span>
+            </span>
+
+            <div class="flex flex-col gap-sm">
+              <div class="flex items-baseline justify-between gap-md">
+                <h2 class="font-headline text-title-sm text-on-background">Encuadramiento fiscal e IAE</h2>
+                <span class="font-mono text-mono-xs text-on-surface-muted tabular-nums shrink-0">12:09</span>
+              </div>
+
+              <p class="font-body text-body-md text-on-surface text-pretty max-w-prose">
+                He asignado el epígrafe <span class="font-mono text-mono-xs text-on-background bg-surface-secondary px-xs py-0.5 rounded-xs border border-outline">IAE 763</span> para desarrollo de software, aplicando la retención reducida del 7 % en IRPF durante el primer ejercicio.
+              </p>
+
+              <div class="flex flex-col items-start">
+                <button type="button" data-expand-target="details-step-2" aria-expanded="false" class="inline-flex items-center gap-xs py-xs text-on-surface-muted hover:text-on-surface transition-colors duration-press active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric rounded-sm">
+                  <span class="material-symbols-outlined text-[15px] transition-transform duration-expand" style="font-variation-settings: &#39;wght&#39; 300;" aria-hidden="true">chevron_right</span>
+                  <span class="font-label text-label-sm">1 hallazgo fiscal</span>
+                </button>
+
+                <div id="details-step-2" class="details-panel w-full" data-open="false">
+                  <div class="details-inner">
+                    <div class="mt-xs pt-sm border-t border-outline flex items-start justify-between gap-md">
+                      <div class="flex items-start gap-sm min-w-0">
+                        <span class="material-symbols-outlined text-[15px] text-on-surface-muted mt-0.5 shrink-0" style="font-variation-settings: &#39;wght&#39; 300;" aria-hidden="true">policy</span>
+                        <span class="font-body text-body-sm text-on-surface-muted text-pretty">Actividad exenta de cuota IAE; alta censal directa en Modelo 036 sin recargo municipal.</span>
+                      </div>
+                      <span class="font-label text-label-sm text-on-verified-tint shrink-0">Verificado</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </li>
+
+          <!-- STEP 3: Active (Requires User Intervention) -->
+          <li id="step-3" class="relative pl-xl md:pl-2xl animate-message-enter" style="animation-delay: 120ms;">
+            <span class="absolute left-2 top-6 -bottom-xl w-px bg-outline" aria-hidden="true"></span>
+            <span id="step-3-node" class="absolute left-0 top-0.5 w-4 h-4 rounded-full bg-primary-tint border border-electric flex items-center justify-center text-on-primary-tint transition-colors duration-message-enter" aria-hidden="true">
+              <span id="step-3-dot" class="w-1.5 h-1.5 rounded-full bg-electric"></span>
+              <span id="step-3-check" class="hidden material-symbols-outlined text-[13px]" style="font-variation-settings: &#39;wght&#39; 500;">check</span>
+            </span>
+
+            <div class="flex flex-col gap-md">
+              <div class="flex items-baseline justify-between gap-md">
+                <h2 class="font-headline text-title-sm text-on-background">Validación de domicilio y afectación</h2>
+                <span id="step-3-time" class="font-mono text-mono-xs text-on-primary-tint tabular-nums shrink-0">Ahora</span>
+              </div>
+
+              <p class="font-body text-body-md text-on-surface text-pretty max-w-prose">
+                He cruzado tu DNI con el volante de empadronamiento. El domicilio coincide, pero necesito confirmar qué porcentaje de la vivienda destinarás a tu actividad para completar la casilla 402.
+              </p>
+
+              <!-- Single Focused Intervention Surface -->
+              <div id="intervention-card" class="bg-surface border border-outline rounded-lg p-lg flex flex-col gap-lg transition-colors duration-message-enter">
+                <div class="flex items-start justify-between gap-md pb-md border-b border-outline">
+                  <div class="flex flex-col gap-xs">
+                    <span class="font-label text-label-sm text-on-surface-muted">Domicilio fiscal detectado</span>
+                    <span class="font-body text-body-md text-on-surface">C/ Velázquez 48, 3.º B · 28001 Madrid</span>
+                  </div>
+                  <span class="material-symbols-outlined text-[18px] text-on-surface-muted shrink-0" style="font-variation-settings: &#39;wght&#39; 300;" aria-hidden="true">home_work</span>
+                </div>
+
+                <div class="flex flex-col gap-sm">
+                  <span class="font-label text-label-sm text-on-surface-muted">Porcentaje de afectación</span>
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-sm" role="radiogroup" aria-label="Porcentaje de afectación">
+                    <button type="button" data-choice-btn data-value="20 % (recomendado)" aria-checked="true" role="radio" class="px-md py-sm rounded-DEFAULT bg-primary-tint text-on-primary-tint border border-electric text-left transition-colors duration-press active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric">
+                      <span class="font-label text-label-md block">20 %</span>
+                      <span class="font-body text-body-sm text-on-primary-tint block">Despacho habitual</span>
+                    </button>
+
+                    <button type="button" data-choice-btn data-value="30 %" aria-checked="false" role="radio" class="px-md py-sm rounded-DEFAULT bg-surface-secondary text-on-surface border border-outline hover:border-outline-strong text-left transition-colors duration-press active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric">
+                      <span class="font-label text-label-md block">30 %</span>
+                      <span class="font-body text-body-sm text-on-surface-muted block">Uso ampliado</span>
+                    </button>
+
+                    <button type="button" data-choice-btn data-value="Sin afectación" aria-checked="false" role="radio" class="px-md py-sm rounded-DEFAULT bg-surface-secondary text-on-surface border border-outline hover:border-outline-strong text-left transition-colors duration-press active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric">
+                      <span class="font-label text-label-md block">0 %</span>
+                      <span class="font-body text-body-sm text-on-surface-muted block">Sin deducción</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Single Primary Action -->
+                <div class="flex items-center justify-between gap-md pt-xs">
+                  <span class="font-body text-body-sm text-on-surface-muted">Se incluirá en el Modelo 036</span>
+                  <button id="confirm-intervention-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-sm px-lg py-sm rounded-DEFAULT bg-primary text-on-primary border border-primary transition-transform transition-colors duration-press ease-press hover:bg-electric active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric focus-visible:ring-offset-2 focus-visible:ring-offset-surface shrink-0">
+                    <span class="font-label text-label-md" data-design-text-token="label-md">Confirmar domicilio</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Confirmed Summary (Hidden until confirmed) -->
+              <div id="step-3-confirmed-note" class="hidden animate-message-enter">
+                <p class="font-body text-body-sm text-on-verified-tint flex items-center gap-xs">
+                  <span class="material-symbols-outlined text-[15px]" style="font-variation-settings: &#39;wght&#39; 400;" aria-hidden="true">check_circle</span>
+                  <span id="step-3-confirmed-text">Domicilio confirmado con 20 % de afectación.</span>
+                </p>
+              </div>
+            </div>
+          </li>
+
+          <!-- STEP 4: Pending -> Transitions to Active upon confirmation -->
+          <li id="step-4" class="relative pl-xl md:pl-2xl">
+            <span class="absolute left-2 top-6 -bottom-xl w-px bg-outline" aria-hidden="true"></span>
+            <span id="step-4-node" class="absolute left-0 top-0.5 w-4 h-4 rounded-full bg-background border border-outline-strong flex items-center justify-center transition-colors duration-message-enter" aria-hidden="true">
+              <span id="step-4-dot" class="hidden w-1.5 h-1.5 rounded-full bg-electric"></span>
+            </span>
+
+            <div class="flex flex-col gap-xs">
+              <div class="flex items-baseline justify-between gap-md">
+                <h2 id="step-4-title" class="font-headline text-title-sm text-on-surface-muted transition-colors duration-message-enter">Preparación de borradores oficiales</h2>
+                <span id="step-4-status" class="font-mono text-mono-xs text-on-surface-muted tabular-nums shrink-0">Pendiente</span>
+              </div>
+              <p id="step-4-desc" class="font-body text-body-sm text-on-surface-muted text-pretty max-w-prose">
+                Generación del Modelo 036 y solicitud TA.0521 listos para tu revisión final.
+              </p>
+            </div>
+          </li>
+
+          <!-- STEP 5: Pending -->
+          <li class="relative pl-xl md:pl-2xl">
+            <span class="absolute left-0 top-0.5 w-4 h-4 rounded-full bg-background border border-outline-strong flex items-center justify-center" aria-hidden="true"></span>
+
+            <div class="flex flex-col gap-xs">
+              <div class="flex items-baseline justify-between gap-md">
+                <h2 class="font-headline text-title-sm text-on-surface-muted">Presentación telemática y justificante</h2>
+                <span class="font-mono text-mono-xs text-on-surface-muted tabular-nums shrink-0">Pendiente</span>
+              </div>
+              <p class="font-body text-body-sm text-on-surface-muted text-pretty max-w-prose">
+                Registro oficial en sede electrónica y entrega de resguardos verificados.
+              </p>
+            </div>
+          </li>
+
+        </ol>
+
+        <!-- Dynamic Follow-up Conversation Stream -->
+        <div id="conversation-stream" class="mt-2xl flex flex-col gap-lg empty:hidden" aria-live="polite"></div>
+
+      </section>
+
+    </main>
+
+    <!-- Bottom Conversation Composer -->
+    <footer class="sticky bottom-0 z-20 bg-background border-t border-outline">
+      <div class="max-w-2xl mx-auto px-lg md:px-2xl py-md">
+        <!-- Attached file pill (hidden until user clicks attach) -->
+        <div id="attachment-preview" class="hidden mb-sm items-center justify-between gap-sm px-md py-xs rounded-DEFAULT bg-surface border border-outline">
+          <div class="flex items-center gap-sm min-w-0">
+            <span class="material-symbols-outlined text-[15px] text-on-primary-tint shrink-0" style="font-variation-settings: &#39;wght&#39; 300;" aria-hidden="true">description</span>
+            <span id="attachment-name" class="font-body text-body-sm text-on-surface truncate">Volante_empadronamiento_2026.pdf</span>
+          </div>
+          <button id="remove-attachment-btn" type="button" aria-label="Quitar archivo adjunto" class="text-on-surface-muted hover:text-on-surface transition-colors duration-press">
+            <span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &#39;wght&#39; 300;" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <form id="composer-form" class="bg-surface border border-outline rounded-lg p-xs pl-sm flex items-end gap-xs transition-colors duration-press focus-within:border-electric">
+          <button id="attach-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Adjuntar archivo" class="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT bg-transparent text-on-surface-muted border border-transparent transition-transform transition-colors duration-press ease-press hover:bg-surface-secondary hover:text-on-surface active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric shrink-0">
+            <span class="material-symbols-outlined text-[18px]" style="font-variation-settings: &#39;wght&#39; 300;" aria-hidden="true">attach_file</span>
+          </button>
+
+          <label for="composer-input" class="sr-only">Responder o dar instrucciones a ExpedIA</label>
+          <textarea id="composer-input" rows="1" placeholder="Responde o añade una indicación para ExpedIA..." class="flex-1 bg-transparent border-0 py-sm px-xs font-body text-body-md text-on-surface placeholder-on-surface-subtle resize-none focus:ring-0 focus:outline-none max-h-32"></textarea>
+
+          <button id="send-btn" type="submit" aria-label="Enviar mensaje" class="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT bg-primary text-on-primary border border-primary transition-transform transition-colors duration-press ease-press hover:bg-electric active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric shrink-0">
+            <span class="material-symbols-outlined text-[18px]" style="font-variation-settings: &#39;wght&#39; 400;" aria-hidden="true">arrow_upward</span>
+          </button>
+        </form>
+      </div>
+    </footer>
+
+  </div>
+
+  <script>
+    (function () {
+      // 1. Expandable details toggles
+      document.querySelectorAll('[data-expand-target]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var targetId = btn.getAttribute('data-expand-target');
+          var panel = document.getElementById(targetId);
+          var icon = btn.querySelector('.material-symbols-outlined');
+          var isOpen = panel.getAttribute('data-open') === 'true';
+
+          panel.setAttribute('data-open', isOpen ? 'false' : 'true');
+          btn.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
+          if (icon) {
+            icon.style.transform = isOpen ? 'rotate(0deg)' : 'rotate(90deg)';
+          }
+        });
+      });
+
+      // 2. Radio group selection for intervention percentage
+      var selectedPercentage = '20 % (recomendado)';
+      var choiceButtons = document.querySelectorAll('[data-choice-btn]');
+      choiceButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          selectedPercentage = btn.getAttribute('data-value');
+          choiceButtons.forEach(function (other) {
+            var isSelected = other === btn;
+            other.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+            if (isSelected) {
+              other.className = 'px-md py-sm rounded-DEFAULT bg-primary-tint text-on-primary-tint border border-electric text-left transition-colors duration-press active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric';
+              var sub = other.querySelectorAll('span')[1];
+              if (sub) sub.className = 'font-body text-body-sm text-on-primary-tint block';
+            } else {
+              other.className = 'px-md py-sm rounded-DEFAULT bg-surface-secondary text-on-surface border border-outline hover:border-outline-strong text-left transition-colors duration-press active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric';
+              var subOther = other.querySelectorAll('span')[1];
+              if (subOther) subOther.className = 'font-body text-body-sm text-on-surface-muted block';
+            }
+          });
+        });
+      });
+
+      // 3. Confirm intervention -> transitions Step 3 to Verified, Step 4 to Active
+      var confirmBtn = document.getElementById('confirm-intervention-btn');
+      if (confirmBtn) {
+        confirmBtn.addEventListener('click', function () {
+          var card = document.getElementById('intervention-card');
+          var note = document.getElementById('step-3-confirmed-note');
+          var noteText = document.getElementById('step-3-confirmed-text');
+          var node3 = document.getElementById('step-3-node');
+          var dot3 = document.getElementById('step-3-dot');
+          var check3 = document.getElementById('step-3-check');
+          var time3 = document.getElementById('step-3-time');
+
+          card.classList.add('hidden');
+          noteText.textContent = 'Domicilio confirmado con ' + selectedPercentage + '.';
+          note.classList.remove('hidden');
+
+          node3.className = 'absolute left-0 top-0.5 w-5 h-5 rounded-full bg-verified-tint border border-outline flex items-center justify-center text-on-verified-tint transition-colors duration-message-enter';
+          dot3.classList.add('hidden');
+          check3.classList.remove('hidden');
+          time3.textContent = '12:19';
+          time3.className = 'font-mono text-mono-xs text-on-surface-subtle tabular-nums shrink-0';
+
+          // Step 4 -> Active
+          var node4 = document.getElementById('step-4-node');
+          var dot4 = document.getElementById('step-4-dot');
+          var title4 = document.getElementById('step-4-title');
+          var status4 = document.getElementById('step-4-status');
+          var desc4 = document.getElementById('step-4-desc');
+
+          node4.className = 'absolute left-0 top-0.5 w-5 h-5 rounded-full bg-primary-tint border border-electric flex items-center justify-center transition-colors duration-message-enter';
+          dot4.classList.remove('hidden');
+          title4.className = 'font-headline text-title-sm text-on-background transition-colors duration-message-enter';
+          status4.textContent = 'En ejecución';
+          status4.className = 'font-mono text-mono-xs text-on-primary-tint tabular-nums shrink-0';
+          desc4.className = 'font-body text-body-md text-on-surface text-pretty max-w-prose animate-message-enter';
+          desc4.textContent = 'Estoy compilando el Modelo 036 y la solicitud TA.0521 con el porcentaje confirmado. Te avisaré en unos segundos para tu firma.';
+
+          // Update Header Badge & Progress
+          var badge = document.getElementById('header-status-badge');
+          badge.className = 'inline-flex items-center gap-xs px-sm py-xs rounded-full bg-primary-tint text-on-primary-tint border border-outline transition-colors duration-message-enter';
+          badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-electric" aria-hidden="true"></span><span class="font-label text-label-sm" data-design-text-token="label-sm">En ejecución</span>';
+
+          document.getElementById('progress-counter').textContent = '3 / 5 completados';
+          document.getElementById('progress-bar-fill').style.transform = 'scaleX(0.68)';
+          document.getElementById('agent-activity-label').textContent = 'Preparando borradores oficiales';
+        });
+      }
+
+      // 4. Attachment simulation & Composer
+      var attachBtn = document.getElementById('attach-btn');
+      var attachPreview = document.getElementById('attachment-preview');
+      var removeAttachBtn = document.getElementById('remove-attachment-btn');
+      var hasAttachment = false;
+
+      attachBtn.addEventListener('click', function () {
+        hasAttachment = true;
+        attachPreview.classList.remove('hidden');
+        attachPreview.classList.add('flex');
+      });
+
+      removeAttachBtn.addEventListener('click', function () {
+        hasAttachment = false;
+        attachPreview.classList.add('hidden');
+        attachPreview.classList.remove('flex');
+      });
+
+      var form = document.getElementById('composer-form');
+      var input = document.getElementById('composer-input');
+      var stream = document.getElementById('conversation-stream');
+
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var text = input.value.trim();
+        if (!text && !hasAttachment) return;
+
+        var userRow = document.createElement('div');
+        userRow.className = 'flex justify-end animate-message-enter';
+        var bubble = document.createElement('div');
+        bubble.className = 'max-w-[85%] bg-surface-secondary border border-outline rounded-lg px-md py-sm font-body text-body-md text-on-surface';
+        bubble.textContent = text || 'Adjunto: Volante_empadronamiento_2026.pdf';
+        userRow.appendChild(bubble);
+        stream.appendChild(userRow);
+
+        input.value = '';
+        if (hasAttachment) {
+          hasAttachment = false;
+          attachPreview.classList.add('hidden');
+          attachPreview.classList.remove('flex');
+        }
+
+        setTimeout(function () {
+          var agentRow = document.createElement('div');
+          agentRow.className = 'pl-xl md:pl-2xl relative animate-message-enter';
+          agentRow.innerHTML =
+            '<span class="absolute left-0 top-1 w-5 h-5 rounded-full bg-primary-tint border border-electric flex items-center justify-center" aria-hidden="true">' +
+            '<span class="w-1.5 h-1.5 rounded-full bg-electric"></span></span>' +
+            '<p class="font-body text-body-md text-on-surface text-pretty max-w-prose">Recibido. He incorporado tu indicación al expediente y actualizo el borrador del Modelo 036.</p>';
+          stream.appendChild(agentRow);
+        }, 380);
+      });
+    })();
+  </script>
+
+
+</body></html>
