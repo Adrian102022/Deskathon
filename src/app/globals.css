@@ -1,18 +1,19 @@
 @import "tailwindcss";
 
 @theme {
-  --color-surface: #0d0f12;
-  --color-panel: #15181e;
-  --color-tint: #1b2028;
-  --color-inset: #232832;
-  --color-ink: #f3f2ee;
-  --color-muted: #a0a6b1;
+  --color-surface: #111417;
+  --color-panel: #1b2025;
+  --color-tint: #22282e;
+  --color-inset: #2b333a;
+  --color-ink: #f4f1e8;
+  --color-muted: #afb8bf;
   --color-divider: #303641;
-  --color-outline: #686f7d;
-  --color-primary: #8bb4ff;
+  --color-outline: #788590;
+  --color-primary: #91cde7;
   --color-primary-fill: #2563eb;
   --color-primary-hover: #2158d0;
   --color-primary-soft: #132036;
+  --color-paper-hover: #e2ddcf;
   --color-success: #4ade80;
   --color-success-soft: #102319;
   --color-warning: #f5b841;
@@ -20,7 +21,7 @@
   --color-error: #fda4af;
   --color-error-soft: #341c23;
   --font-sans: "Instrument Sans Variable", system-ui, sans-serif;
-  --font-display: "Red Hat Text Variable", system-ui, sans-serif;
+  --font-display: Georgia, "Times New Roman", serif;
   --font-mono: "Red Hat Mono Variable", ui-monospace, monospace;
 }
 
@@ -36,12 +37,8 @@
     outline-offset: 3px;
   }
 
-  h1, h2 {
-    @apply font-display font-semibold text-balance tracking-[-0.02em];
-  }
-
-  h1 { @apply text-[1.875rem] leading-tight sm:text-4xl; }
-  h2 { @apply text-lg leading-snug; }
+  h1 { @apply font-display text-[2rem] font-normal leading-tight text-balance tracking-[-0.02em] sm:text-[2.75rem]; }
+  h2 { @apply text-lg font-semibold leading-snug text-balance; }
 }
 
 @layer components {
@@ -57,7 +54,7 @@
   }
 
   .button-primary {
-    @apply bg-primary-fill text-white hover:bg-primary-hover active:bg-primary-hover disabled:bg-inset disabled:text-muted;
+    @apply bg-ink text-surface hover:bg-paper-hover active:bg-paper-hover disabled:bg-inset disabled:text-muted;
   }
 
   .button-secondary {

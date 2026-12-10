@@ -19,3 +19,10 @@ export const caseStatusLabels = {
 export function caseLink(path: string, caseId: string) {
   return `${path}?caso=${encodeURIComponent(caseId)}`;
 }
+
+export function caseTitle(request: string) {
+  const [firstLine] = request.trim().split(/\r?\n/, 1);
+  if (!firstLine) return "Solicitud de trámite";
+  const characters = Array.from(firstLine);
+  return characters.length > 120 ? `${characters.slice(0, 117).join("").trimEnd()}…` : firstLine;
+}

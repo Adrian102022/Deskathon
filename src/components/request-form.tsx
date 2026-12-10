@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, ShieldCheck } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition, type FormEvent } from "react";
@@ -88,17 +88,17 @@ export function RequestForm({ demo = true }: Readonly<{ demo?: boolean }>) {
   }
 
   return (
-    <form className="panel space-y-5" onSubmit={submit} aria-busy={pending}>
+    <form className="space-y-4" onSubmit={submit} aria-busy={pending}>
       <fieldset disabled={pending} className="min-w-0 space-y-4">
         <div>
-          <label htmlFor="solicitud" className="mb-2 block font-semibold">Cuéntanos qué quieres resolver</label>
+          <label htmlFor="solicitud" className="mb-2 block font-semibold">Escribe tu solicitud</label>
           <textarea
             ref={request}
             id="solicitud"
-            rows={4}
+            rows={3}
             required={!demo}
             maxLength={2000}
-            className="control resize-y"
+            className="control resize-y bg-panel sm:p-4"
             placeholder={example}
             aria-describedby={error ? "solicitud-ayuda solicitud-error" : "solicitud-ayuda"}
             onInput={() => { if (error) setError(""); }}
@@ -109,7 +109,7 @@ export function RequestForm({ demo = true }: Readonly<{ demo?: boolean }>) {
             setError("");
             request.current.focus();
           }}>
-            Usar el ejemplo de beca
+            Usar un ejemplo de solicitud
           </button>
         </div>
         <Disclosure title="Añadir documentos (opcional)">
@@ -122,13 +122,12 @@ export function RequestForm({ demo = true }: Readonly<{ demo?: boolean }>) {
         </Disclosure>
       </fieldset>
       {error && <p id="solicitud-error" role="alert" className="save-feedback rounded-lg bg-error-soft p-3 text-sm text-error">{error}</p>}
-      <div className="flex flex-col-reverse gap-3 border-t border-divider pt-4 sm:flex-row sm:items-center sm:justify-between">
-        <p id="solicitud-ayuda" className="flex max-w-sm items-start gap-2 text-sm text-muted">
-          <ShieldCheck size={17} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
-          {demo ? "La vista previa abre un ejemplo de beca. Tu texto y tus archivos se quedan en esta pantalla." : "Tu solicitud se guarda como borrador privado."}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <p id="solicitud-ayuda" className="max-w-sm text-sm text-muted">
+          {demo ? "Este formulario es de prueba. Al continuar se abre el mismo ejemplo de beca." : "Al guardar se crea un borrador privado."}
         </p>
-        <button type="submit" disabled={pending} className="button button-primary shrink-0">
-          {demo ? "Ver trámite de ejemplo" : pending ? "Guardando…" : "Crear expediente"} <ArrowRight size={16} aria-hidden="true" />
+        <button type="submit" disabled={pending} className={`button shrink-0 ${demo ? "button-secondary" : "button-primary"}`}>
+          {demo ? "Abrir ejemplo" : pending ? "Guardando…" : "Guardar solicitud"} <ArrowRight size={16} aria-hidden="true" />
         </button>
       </div>
     </form>

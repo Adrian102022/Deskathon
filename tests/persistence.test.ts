@@ -159,4 +159,53 @@ test("migrations enforce tenant isolation, durable writes and the approval/evide
     await db.query("select record_case_approval($1,$2,$3,2,$4,'approved')",[users.bob,cases.bob,replacement,fresh]);
     assert.deepEqual((await db.query("select status from cases where id = $1",[cases.bob])).rows,[{ status: "approved" }]);
   });
+
+  await t.test("private responses can be resumed, delivered once, and bound to ready files from the same case", async () => {
+    await service();
+    const { rows: [{ id: caseId }] } = await db.query<{ id: string }>(
+      "insert into cases(owner_id,request) values($1,'Solicitud de prueba') returning id", [users.bob]);
+    const ask = "select request_case_information($1,$2,$3,$4) as id";
+    const save = "select save_case_information($1,$2,$3,$4,$5,$6,$7) as revision";
+    const args = [caseId, "¿Cuál es tu municipio?", "Para identificar la oficina", "text"];
+    await assert.rejects(db.query(ask, args), /case_not_awaiting_information/);
+    await db.query("update cases set status = 'planning' where id = $1", [caseId]);
+    await db.query("update cases set status = 'awaiting_input' where id = $1", [caseId]);
+    const { rows: [{ id: requestId }] } = await db.query<{ id: string }>(ask, args);
+    const { rows: [{ id: documentRequest }] } = await db.query<{ id: string }>(ask,
+      [caseId, "Agrega tu constancia", "Para comprobar el domicilio", "document"]);
+    const { rows: [{ id: pendingFile }] } = await db.query<{ id: string }>(
+      "insert into case_documents(case_id,uploaded_by,file_name,media_type,byte_size,sha256) values($1,$2,'recibo.pdf','application/pdf',100,$3) returning id",
+      [caseId, users.bob, hash]);
+    const reply = [users.bob, caseId, requestId];
+    const document = [users.bob, caseId, documentRequest];
+    await assert.rejects(db.query(save, [users.alice, caseId, requestId, 0, "Ajeno", null, false]), /case_not_awaiting_information/);
+    await assert.rejects(db.query(save, [...reply, 0, " ", null, true]), /invalid_information_response/);
+    await assert.rejects(db.query(save, [...reply, 0, null, pendingFile, true]), /invalid_information_response/);
+    await assert.rejects(db.query(save, [...document, 0, null, file, true]), /invalid_information_document/);
+    await assert.rejects(db.query(save, [...document, 0, null, pendingFile, true]), /invalid_information_document/);
+
+    const draft = [...reply, 0, "Municipio de prueba", null, false];
+    assert.deepEqual((await db.query(save, draft)).rows, [{ revision: 1 }]);
+    assert.deepEqual((await db.query(save, draft)).rows, [{ revision: 1 }]);
+    await assert.rejects(db.query(save, [...reply, 0, "Versión vieja", null, false]), /information_request_changed/);
+    await owner(users.alice);
+    assert.deepEqual((await db.query("select response_text from information_requests")).rows, []);
+    await owner(users.bob);
+    assert.deepEqual((await db.query("select response_text, submitted_at from information_requests where id = $1", [requestId])).rows,
+      [{ response_text: "Municipio de prueba", submitted_at: null }]);
+    await assert.rejects(db.query(save, draft), { code: "42501" });
+    await assert.rejects(db.query("update information_requests set revision=9 where id=$1", [requestId]), { code: "42501" });
+    await service();
+    const delivery = [...reply, 1, "Municipio corregido", null, true];
+    assert.deepEqual((await db.query(save, delivery)).rows, [{ revision: 2 }]);
+    await assert.rejects(db.query(save, [...reply, 2, "Edición posterior", null, true]), /information_request_changed/);
+    await db.query("update case_documents set storage_state = 'ready' where id = $1", [pendingFile]);
+    assert.deepEqual((await db.query(save, [...document, 0, null, pendingFile, true])).rows, [{ revision: 1 }]);
+    assert.deepEqual((await db.query("select status from cases where id = $1", [caseId])).rows, [{ status: "awaiting_input" }]);
+    await db.query("update cases set status = 'preparing' where id = $1", [caseId]);
+    assert.deepEqual((await db.query(save, delivery)).rows, [{ revision: 2 }]);
+    await owner(users.bob);
+    assert.deepEqual((await db.query("select detail, actor_user_id from activity_events where case_id = $1 and kind = 'information.submitted' and detail->>'request_id' = $2",
+      [caseId, requestId])).rows, [{ detail: { request_id: requestId }, actor_user_id: users.bob }]);
+  });
 });

@@ -6,7 +6,7 @@ import { ArrowLeft } from "lucide-react";
 import { MissingInfoForm } from "@/components/missing-info-form";
 import { StatusBadge } from "@/components/procedure-ui";
 
-export const metadata: Metadata = { title: "Datos faltantes | ExpedIA" };
+export const metadata: Metadata = { title: "Información y documentos | ExpedIA" };
 
 export default function MissingInformationPage({ searchParams }: Readonly<{ searchParams: CaseSearchParams }>) {
   if (supabaseConfig()) return <LiveCase view="documents" searchParams={searchParams} />;
@@ -18,7 +18,7 @@ export default function MissingInformationPage({ searchParams }: Readonly<{ sear
       <header className="space-y-2">
         <StatusBadge tone="amber">2 datos pendientes · Ejemplo</StatusBadge>
         <h1>Completa los datos de la beca</h1>
-        <p className="text-muted">La institución usaría la cuenta para depositar la beca y la carta firmada para confirmar que tu coordinación te postuló. Puedes dejar el formulario vacío y continuar con el ejemplo.</p>
+        <p className="text-muted">La institución usaría la cuenta para depositar la beca y la carta firmada para confirmar que tu coordinación te postuló. Usa datos ficticios o deja los campos vacíos para continuar con el ejemplo.</p>
       </header>
       <MissingInfoForm />
     </div>

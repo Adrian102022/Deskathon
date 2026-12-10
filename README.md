@@ -42,10 +42,15 @@ Para un proyecto alojado, revisa las migraciones antes de aplicarlas por el fluj
 | --- | --- |
 | `20261210200249_expedientes.sql` | Nueve tablas, estados, identificadores UUID, relaciones del mismo expediente, restricciones y orden de consulta. |
 | `20261210200251_seguridad_expedientes.sql` | RLS, permisos, bucket privado y reglas transaccionales de estados, autorizaciones y bitácora. |
+| `20261210210753_solicitudes_de_informacion.sql` | Solicitudes por expediente, borradores, entrega y registro de actividad. En local, aplica la nueva migración con `npx --yes supabase@3.6.0 migration up --local`. |
 
 ## Operación y seguridad
 
-Las lecturas se ejecutan con la sesión del usuario. RLS limita el acceso al propietario en las nueve tablas y a los objetos con metadatos listos en el bucket privado `expedia-files`. Las escrituras de usuario pasan por servicios de servidor que verifican su sesión y el expediente. Los usuarios autenticados carecen de permisos directos de escritura en estas tablas y en ese bucket.
+Las lecturas se ejecutan con la sesión del usuario. RLS limita el acceso al propietario en las tablas de expedientes y solicitudes y a los objetos con metadatos listos en el bucket privado `expedia-files`. Las escrituras de usuario pasan por servicios de servidor que verifican su sesión y el expediente. Los usuarios autenticados carecen de permisos directos de escritura en estas tablas y en ese bucket.
+
+Para pedir información, un operador autorizado debe poner el expediente en `awaiting_input` mediante una transición válida y llamar del lado servidor a `request_case_information(case_id, pregunta, motivo, tipo)`, con `text` o `document` como tipo. La persona verá la solicitud en «Mis trámites». Puede guardar un borrador y retomarlo al entrar con la misma cuenta, o entregar la respuesta para que quede registrada. Una respuesta entregada no cambia por sí sola el estado del expediente. La bitácora conserva la referencia a la solicitud y el momento de la entrega. El contenido de la respuesta permanece en la solicitud.
+
+Un comprobante listo con evidencia verificada se puede descargar aunque el trámite siga abierto. La pantalla muestra un cierre verificado cuando el expediente tiene estado `completed`, fecha de cierre y fuente de cierre verificada. Si existe un folio oficial, puede constar en el comprobante; la aplicación no genera uno.
 
 Los adjuntos se validan en servidor por nombre, extensión, tipo declarado, firma y tamaño. Se guardan hasta 15 MB por archivo en PDF, JPG o PNG. El host y el proxy deben admitir ese tamaño. El servidor calcula la huella SHA-256. Reserva primero los metadatos, sube el objeto y lo hace visible solo cuando los metadatos quedan listos. Una falla de carga se compensa cuando es posible. Si Storage o PostgreSQL no están disponibles durante la limpieza, revisa las reservas antiguas en estado `pending` y los objetos huérfanos en una tarea operativa. La validación de tipo por firma no sustituye un análisis antimalware.
 
