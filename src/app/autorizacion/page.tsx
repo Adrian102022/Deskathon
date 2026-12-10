@@ -14,9 +14,10 @@ export default function ApprovalPage({ searchParams }: Readonly<{ searchParams: 
   if (supabaseConfig()) return <LiveCase view="approval" searchParams={searchParams} />;
 
   return (
-    <div className="page-frame space-y-5">
-      <Link href="/ejecucion" className="button button-quiet px-2 text-primary">
-        <ArrowLeft size={16} aria-hidden="true" /> Volver al trámite
+    <div className="page-frame max-w-3xl space-y-6">
+      <Link href="/ejecucion" className="button button-quiet min-h-10 px-2 text-primary">
+        <ArrowLeft size={16} aria-hidden="true" />
+        <span>Volver al trámite</span>
       </Link>
       <h1>Revisa antes de autorizar</h1>
       <ApprovalDocument
@@ -28,16 +29,16 @@ export default function ApprovalPage({ searchParams }: Readonly<{ searchParams: 
           { label: "Programa", value: "Maestría en Ciencia de Datos" },
           { label: "Cuenta CLABE", value: "Dato de demostración, sin cuenta real" },
         ]}
-        attachments={(
+        attachments={
           <ul className="divide-y divide-divider text-sm text-muted">
             {attachments.map((attachment) => (
-              <li key={attachment} className="flex items-center gap-2 py-2">
+              <li key={attachment} className="flex items-center gap-2.5 py-2.5">
                 <FileText size={16} className="shrink-0 text-primary" aria-hidden="true" />
-                {attachment}
+                <span className="text-ink">{attachment}</span>
               </li>
             ))}
           </ul>
-        )}
+        }
         consequences="En un trámite real, el destinatario recibiría los datos y los archivos indicados al ejecutarse el envío. En este ejemplo, confirmar solo abre la vista del resultado."
       >
         <ApprovalPreview />

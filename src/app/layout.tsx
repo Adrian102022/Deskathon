@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { AppShell } from "@/components/app-shell";
 import { product } from "@/config/product";
 import { supabaseConfig } from "@/lib/supabase/config";
+import { getSession } from "@/lib/supabase/session";
 import "@fontsource-variable/instrument-sans";
 import "@fontsource-variable/red-hat-text";
 import "@fontsource-variable/red-hat-mono";
@@ -16,10 +17,12 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   await connection();
+  const demo = !supabaseConfig();
+  const session = demo ? null : await getSession().catch(() => null);
   return (
     <html lang={product.locale}>
       <body>
-        <AppShell demo={!supabaseConfig()}>{children}</AppShell>
+        <AppShell demo={demo} signedIn={Boolean(session)}>{children}</AppShell>
       </body>
     </html>
   );

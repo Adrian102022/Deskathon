@@ -1,23 +1,36 @@
 "use client";
 
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Paperclip, SendHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition, type FormEvent } from "react";
 import { saveCase } from "@/app/expediente-actions";
 import { FilePicker } from "@/components/file-picker";
-import { Disclosure } from "@/components/procedure-ui";
 import { UploadFeedback } from "@/components/upload-feedback";
 import { uploadCaseFiles, type UploadFailure } from "@/components/upload-case-files";
 import { caseLink } from "@/features/cases/presentation";
 
-const example = "Quiero solicitar una beca de posgrado y saber qué documentos necesito.";
+const suggestions = [
+  {
+    label: "Solicitar beca de posgrado",
+    prompt: "Quiero solicitar una beca de posgrado y saber qué documentos necesito.",
+  },
+  {
+    label: "Renovar pasaporte",
+    prompt: "Necesito renovar mi pasaporte, revisar requisitos y preparar los documentos necesarios.",
+  },
+  {
+    label: "Constancia de situación fiscal",
+    prompt: "Quiero obtener mi constancia de situación fiscal y guardar el comprobante.",
+  },
+] as const;
 
 export function RequestForm({ demo = true }: Readonly<{ demo?: boolean }>) {
   const router = useRouter();
   const request = useRef<HTMLTextAreaElement>(null);
   const attempt = useRef<{ id: string; description: string } | null>(null);
   const [files, setFiles] = useState<readonly File[]>([]);
+  const [showFiles, setShowFiles] = useState(false);
   const [error, setError] = useState("");
   const [partial, setPartial] = useState<{ id: string; total: number; failures: UploadFailure[] }>();
   const [pending, startTransition] = useTransition();
@@ -76,9 +89,16 @@ export function RequestForm({ demo = true }: Readonly<{ demo?: boolean }>) {
             Abrir expediente <ArrowRight size={16} aria-hidden="true" />
           </Link>
           {retry.length > 0 && (
-            <button type="button" className="button button-secondary" disabled={pending} onClick={() => {
-              startTransition(() => saveFiles(partial.id, retry, partial.failures.filter(({ uncertain }) => uncertain), partial.total));
-            }}>
+            <button
+              type="button"
+              className="button button-secondary"
+              disabled={pending}
+              onClick={() => {
+                startTransition(() =>
+                  saveFiles(partial.id, retry, partial.failures.filter(({ uncertain }) => uncertain), partial.total),
+                );
+              }}
+            >
               {pending ? "Guardando…" : "Reintentar archivos pendientes"}
             </button>
           )}
@@ -89,47 +109,94 @@ export function RequestForm({ demo = true }: Readonly<{ demo?: boolean }>) {
 
   return (
     <form className="space-y-4" onSubmit={submit} aria-busy={pending}>
-      <fieldset disabled={pending} className="min-w-0 space-y-4">
-        <div>
-          <label htmlFor="solicitud" className="mb-2 block font-semibold">Escribe tu solicitud</label>
+      <fieldset disabled={pending} className="min-w-0 space-y-3">
+        <div className="rounded-2xl border border-outline bg-panel p-3 transition-colors focus-within:border-primary sm:p-4">
+          <label htmlFor="solicitud" className="sr-only">
+            Escribe tu solicitud
+          </label>
           <textarea
             ref={request}
             id="solicitud"
             rows={3}
             required={!demo}
             maxLength={2000}
-            className="control resize-y bg-panel sm:p-4"
-            placeholder={example}
+            className="w-full min-w-0 resize-y bg-transparent text-base leading-6 text-ink placeholder:text-muted focus:outline-none"
+            placeholder={suggestions[0].prompt}
             aria-describedby={error ? "solicitud-ayuda solicitud-error" : "solicitud-ayuda"}
-            onInput={() => { if (error) setError(""); }}
+            onInput={() => {
+              if (error) setError("");
+            }}
           />
-          <button type="button" className="button button-quiet px-2 text-primary" onClick={() => {
-            if (!request.current) return;
-            request.current.value = example;
-            setError("");
-            request.current.focus();
-          }}>
-            Usar un ejemplo de solicitud
-          </button>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-divider pt-3">
+            <button
+              type="button"
+              aria-expanded={showFiles}
+              onClick={() => setShowFiles((prev) => !prev)}
+              className="button button-quiet min-h-10 px-2.5 text-xs sm:text-sm"
+            >
+              <Paperclip size={15} className="text-primary" aria-hidden="true" />
+              <span>
+                {files.length > 0
+                  ? `${files.length} ${files.length === 1 ? "documento adjunto" : "documentos adjuntos"}`
+                  : "Adjuntar documentos"}
+              </span>
+            </button>
+
+            <button
+              type="submit"
+              disabled={pending}
+              className="button button-primary min-h-10 shrink-0 px-4 text-sm"
+            >
+              <span>{demo ? "Abrir ejemplo guiado" : pending ? "Guardando…" : "Iniciar solicitud"}</span>
+              {demo ? <ArrowRight size={16} aria-hidden="true" /> : <SendHorizontal size={16} aria-hidden="true" />}
+            </button>
+          </div>
         </div>
-        <Disclosure title="Añadir documentos (opcional)">
-          <FilePicker
-            title={demo ? "Elige archivos de prueba" : "Elige tus archivos"}
-            hint="PDF, JPG o PNG. Hasta 15 MB por archivo."
-            disabled={pending}
-            onFilesChange={demo ? undefined : setFiles}
-          />
-        </Disclosure>
+
+        {showFiles && (
+          <div className="result-reveal rounded-2xl border border-divider bg-panel p-4">
+            <FilePicker
+              title={demo ? "Archivos de prueba" : "Añade los documentos que ya tengas"}
+              hint="PDF, JPG o PNG. Hasta 15 MB por archivo."
+              disabled={pending}
+              initialFiles={files}
+              onFilesChange={demo ? undefined : setFiles}
+            />
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <span className="text-xs font-medium text-muted">Ejemplos:</span>
+          {suggestions.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              className="chip-action min-h-9 rounded-full border border-divider bg-panel px-3 py-1.5 text-xs font-medium text-muted hover:border-primary/60 hover:bg-tint hover:text-ink"
+              onClick={() => {
+                if (!request.current) return;
+                request.current.value = item.prompt;
+                setError("");
+                request.current.focus();
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
       </fieldset>
-      {error && <p id="solicitud-error" role="alert" className="save-feedback rounded-lg bg-error-soft p-3 text-sm text-error">{error}</p>}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <p id="solicitud-ayuda" className="max-w-sm text-sm text-muted">
-          {demo ? "Este formulario es de prueba. Al continuar se abre el mismo ejemplo de beca." : "Al guardar se crea un borrador privado."}
+
+      {error && (
+        <p id="solicitud-error" role="alert" className="save-feedback rounded-xl border border-error/25 bg-error-soft p-3 text-sm text-error">
+          {error}
         </p>
-        <button type="submit" disabled={pending} className={`button shrink-0 ${demo ? "button-secondary" : "button-primary"}`}>
-          {demo ? "Abrir ejemplo" : pending ? "Guardando…" : "Guardar solicitud"} <ArrowRight size={16} aria-hidden="true" />
-        </button>
-      </div>
+      )}
+
+      <p id="solicitud-ayuda" className="text-xs text-muted">
+        {demo
+          ? "En la vista previa puedes probar cómo se redacta una solicitud. Al continuar abrirás el ejemplo de beca."
+          : "Al iniciar se crea un borrador privado en tu cuenta."}
+      </p>
     </form>
   );
 }

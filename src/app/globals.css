@@ -1,89 +1,184 @@
 @import "tailwindcss";
 
 @theme {
-  --color-surface: #111417;
-  --color-panel: #1b2025;
-  --color-tint: #22282e;
-  --color-inset: #2b333a;
-  --color-ink: #f4f1e8;
-  --color-muted: #afb8bf;
-  --color-divider: #303641;
-  --color-outline: #788590;
-  --color-primary: #91cde7;
+  --color-surface: #0a0d12;
+  --color-panel: #11161f;
+  --color-tint: #171e2a;
+  --color-inset: #1e2736;
+  --color-ink: #f2f4f8;
+  --color-muted: #98a4b8;
+  --color-subtle: #6e7b91;
+  --color-divider: #212a38;
+  --color-outline: #334055;
+  --color-primary: #60a5fa;
+  --color-cyan: #22d3ee;
   --color-primary-fill: #2563eb;
-  --color-primary-hover: #2158d0;
-  --color-primary-soft: #132036;
-  --color-paper-hover: #e2ddcf;
-  --color-success: #4ade80;
-  --color-success-soft: #102319;
-  --color-warning: #f5b841;
-  --color-warning-soft: #2b2115;
+  --color-primary-hover: #1d4ed8;
+  --color-primary-soft: #10203a;
+  --color-cyan-soft: #0c2633;
+  --color-paper-hover: #dbeafe;
+  --color-success: #34d399;
+  --color-success-soft: #0c241b;
+  --color-warning: #fbbf24;
+  --color-warning-soft: #261d0f;
   --color-error: #fda4af;
-  --color-error-soft: #341c23;
+  --color-error-soft: #2f151e;
   --font-sans: "Instrument Sans Variable", system-ui, sans-serif;
-  --font-display: Georgia, "Times New Roman", serif;
+  --font-display: "Red Hat Text Variable", "Instrument Sans Variable", system-ui, sans-serif;
   --font-mono: "Red Hat Mono Variable", ui-monospace, monospace;
 }
 
 @layer base {
-  html { color-scheme: dark; }
+  html {
+    color-scheme: dark;
+    scrollbar-color: var(--color-outline) var(--color-surface);
+  }
 
   body {
     @apply bg-surface font-sans leading-relaxed text-ink antialiased;
   }
 
-  :focus-visible {
-    outline: 2px solid var(--color-primary);
-    outline-offset: 3px;
+  ::selection {
+    background-color: rgba(37, 99, 235, 0.38);
+    color: var(--color-ink);
   }
 
-  h1 { @apply font-display text-[2rem] font-normal leading-tight text-balance tracking-[-0.02em] sm:text-[2.75rem]; }
-  h2 { @apply text-lg font-semibold leading-snug text-balance; }
+  :focus-visible {
+    outline: 2px solid var(--color-cyan);
+    outline-offset: 2px;
+  }
+
+  h1 {
+    @apply font-display text-[1.75rem] font-semibold leading-tight text-balance tracking-[-0.025em] sm:text-[2.25rem];
+  }
+
+  h2 {
+    @apply font-display text-base font-semibold leading-snug text-balance tracking-[-0.015em] sm:text-lg;
+  }
 }
 
 @layer components {
-  .page-frame { @apply mx-auto w-full max-w-[46rem] px-4 py-8 sm:px-8 sm:py-12; }
-  .panel { @apply rounded-[14px] border border-divider bg-panel p-4 sm:p-6; }
+  .page-frame {
+    @apply mx-auto w-full max-w-4xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8;
+  }
+
+  .panel {
+    @apply rounded-[14px] border border-divider bg-panel p-4 sm:p-6;
+  }
+
+  .panel-subtle {
+    @apply rounded-xl border border-divider bg-tint/70 p-4;
+  }
 
   .control {
-    @apply min-h-11 w-full min-w-0 rounded-lg border border-outline bg-surface px-3.5 py-2.5 text-base leading-6 placeholder:text-muted;
+    @apply min-h-11 w-full min-w-0 rounded-xl border border-outline bg-surface px-3.5 py-2.5 text-base leading-6 text-ink placeholder:text-muted focus:border-primary focus:outline-none;
   }
 
   .button {
-    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2 text-center text-sm font-semibold leading-5 disabled:cursor-default;
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2 text-center text-sm font-semibold leading-5 disabled:cursor-default;
   }
 
   .button-primary {
-    @apply bg-ink text-surface hover:bg-paper-hover active:bg-paper-hover disabled:bg-inset disabled:text-muted;
+    @apply bg-primary-fill text-white hover:bg-primary-hover active:bg-primary-hover disabled:bg-inset disabled:text-muted;
   }
 
   .button-secondary {
-    @apply border border-outline bg-panel text-ink hover:border-primary hover:bg-tint disabled:border-divider disabled:bg-tint disabled:text-muted;
+    @apply border border-outline bg-tint text-ink hover:border-primary/70 hover:bg-inset disabled:border-divider disabled:bg-panel disabled:text-muted;
   }
 
-  .button-quiet { @apply text-muted hover:bg-tint hover:text-ink; }
+  .button-quiet {
+    @apply text-muted hover:bg-tint hover:text-ink;
+  }
 
   .disclosure > summary {
     @apply flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-lg py-2 font-semibold;
   }
 
-  .disclosure > summary::-webkit-details-marker { display: none; }
-  .disclosure[open] > summary .disclosure-icon { rotate: 180deg; }
+  .disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .disclosure[open] > summary .disclosure-icon {
+    rotate: 180deg;
+  }
+
+  .progress-track {
+    @apply relative h-2 w-full overflow-hidden rounded-full bg-inset;
+  }
+
+  .progress-fill {
+    @apply h-full rounded-full bg-gradient-to-r from-primary-fill to-cyan;
+  }
 
   @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-    .button, .nav-link, .case-row {
-      transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
+    .button,
+    .nav-link,
+    .case-row,
+    .chip-action {
+      transition: background-color 140ms cubic-bezier(0.23, 1, 0.32, 1),
+        border-color 140ms cubic-bezier(0.23, 1, 0.32, 1),
+        color 140ms cubic-bezier(0.23, 1, 0.32, 1),
+        transform 100ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    .button:not(:disabled):active,
+    .chip-action:not(:disabled):active {
+      transform: scale(0.985);
     }
   }
 
   @media (prefers-reduced-motion: no-preference) {
     .save-feedback {
-      animation: feedback-in 160ms cubic-bezier(0.23, 1, 0.32, 1);
+      animation: feedback-in 180ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    .result-reveal {
+      animation: result-reveal 240ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    .progress-fill {
+      transition: width 420ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    .agent-pulse {
+      animation: agent-pulse 2.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+
+    .agent-pulse[data-paused="true"] {
+      animation: none;
+      opacity: 0.55;
     }
   }
 }
 
 @keyframes feedback-in {
-  from { opacity: 0.62; }
-  to { opacity: 1; }
+  from {
+    opacity: 0.62;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes result-reveal {
+  from {
+    opacity: 0.01;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes agent-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.52;
+    transform: scale(0.88);
+  }
 }
