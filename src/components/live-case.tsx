@@ -4,6 +4,7 @@ import { ArrowLeft, Download, FileCheck2, FileText, FolderOpen, ShieldCheck } fr
 import { ApprovalPreview } from "@/components/approval-preview";
 import { ApprovalDocument } from "@/components/approval-document";
 import { CaseDocumentForm } from "@/components/case-document-form";
+import { CaseEventStream } from "@/components/case-event-stream";
 import { CaseInformation } from "@/components/case-information";
 import { ExecutionMonitor } from "@/components/execution-monitor";
 import { DetailList, Disclosure, Panel, StatusBadge, type StatusTone } from "@/components/procedure-ui";
@@ -12,6 +13,7 @@ import { resolveApprovalReview } from "@/features/cases/approval-review";
 import { getCaseOverview, type StoredCaseFile } from "@/features/cases/overview";
 import { caseLink, caseProgress, caseStatusLabels, caseTitle } from "@/features/cases/presentation";
 import { describeDelivery } from "@/features/cases/result";
+import { engineBaseUrlFromEnv } from "@/lib/engine/resume";
 import { isCaseStatus, type CaseStatus } from "@/features/cases/status";
 import { BackendError, requireUuid } from "@/lib/supabase/errors";
 import { getSession } from "@/lib/supabase/session";
@@ -80,6 +82,7 @@ const nextStep = {
 } as const satisfies Record<CaseStatus, string>;
 
 function describeEvent(event: Overview["activity"][number]) {
+  if (event.kind.startsWith("agent.") && typeof event.detail.summary === "string") return event.detail.summary;
   if (event.kind === "case.status_changed" && isCaseStatus(event.detail.to)) {
     return `El estado cambió a «${caseStatusLabels[event.detail.to].label}».`;
   }
@@ -566,6 +569,7 @@ export async function LiveCase({
   if (view === "execution") {
     return (
       <div className="page-frame space-y-6">
+        {engineBaseUrlFromEnv() && <CaseEventStream caseId={id} />}
         <Execution data={data} partialUpload={params.adjuntos === "pendientes"} />
       </div>
     );

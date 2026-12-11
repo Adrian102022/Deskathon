@@ -12,16 +12,22 @@ import (
 	"github.com/Adrian102022/Deskathon/backend/internal/tools"
 )
 
+// BrowserSessionCloser closes any isolated browser session owned by a run_id when the run ends.
+type BrowserSessionCloser interface {
+	CloseRunSession(ctx context.Context, runID string) error
+}
+
 // Orchestrator executes a single claimed task using either the Phase 3A autonomous tool-calling loop
 // or the deterministic Phase 2 simulated workflow (preserved for zero-credit automated tests).
 type Orchestrator struct {
-	tasks        store.TaskStore
-	provider     llm.Provider
-	toolStore    store.AgentToolStore
-	registry     *tools.Registry
-	agentCfg     AgentConfig
-	logger       *slog.Logger
-	onCaseChange func(caseID string)
+	tasks         store.TaskStore
+	provider      llm.Provider
+	toolStore     store.AgentToolStore
+	registry      *tools.Registry
+	agentCfg      AgentConfig
+	logger        *slog.Logger
+	onCaseChange  func(caseID string)
+	browserCloser BrowserSessionCloser
 }
 
 // NewOrchestrator constructs a stage orchestrator backed by TaskStore and an llm.Provider.
@@ -47,6 +53,13 @@ func (o *Orchestrator) WithAutonomousAgent(
 	o.toolStore = toolStore
 	o.onCaseChange = onCaseChange
 	o.logger = logger
+	return o
+}
+
+// WithBrowserSessionCloser attaches per-run browser session cleanup so no browser session
+// can leak after completion, pause, error, timeout, cancellation, or worker fencing loss.
+func (o *Orchestrator) WithBrowserSessionCloser(closer BrowserSessionCloser) *Orchestrator {
+	o.browserCloser = closer
 	return o
 }
 

@@ -1,0 +1,110 @@
+# Infraestructura aislada de navegación web de ExpedIA (Fase 3B.3)
+#
+# Topología de seguridad de red:
+# - expedia_browser_internal (internal: true): SIN ruta a Internet ni gateway por defecto.
+#   browser-worker vive EXCLUSIVAMENTE en esta red y no publica puertos en el host.
+# - expedia_egress_external: red con salida a Internet conectada únicamente a egress-proxy.
+# - expedia_engine_external: salida independiente del motor hacia Supabase y OpenRouter.
+# - egress-proxy es el único punto de salida HTTPS (puerto 443) hacia WEB_ALLOWED_DOMAINS,
+#   con validación DNS, bloqueo SSRF y conexión directa a IP validada (anti-DNS-rebinding).
+
+services:
+  engine:
+    profiles: [engine]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: expedia-engine:local
+    env_file:
+      - "${ENGINE_ENV_FILE:-./backend/.env}"
+    environment:
+      PORT: "8080"
+      BROWSER_WORKER_URL: "http://browser-worker:8090"
+      BROWSER_INTERNAL_TOKEN: "${BROWSER_INTERNAL_TOKEN:?BROWSER_INTERNAL_TOKEN es obligatorio}"
+      WEB_ALLOWED_DOMAINS: "${WEB_ALLOWED_DOMAINS:-gob.mx}"
+    depends_on:
+      browser-worker:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${ENGINE_HOST_PORT:-8080}:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      expedia_browser_internal: {}
+      expedia_engine_external:
+        gw_priority: 1
+
+  egress-proxy:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.egress-proxy
+    image: expedia-egress-proxy:local
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      EGRESS_PROXY_ADDR: ":3128"
+      WEB_ALLOWED_DOMAINS: "${WEB_ALLOWED_DOMAINS:-gob.mx}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+    cpus: "0.50"
+    mem_limit: "128m"
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "/expedia-egress-proxy", "-healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    networks:
+      - expedia_browser_internal
+      - expedia_egress_external
+
+  browser-worker:
+    build:
+      context: ./browser-worker
+      dockerfile: Dockerfile
+    image: expedia-browser-worker:local
+    restart: unless-stopped
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    read_only: true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,nosuid,size=256m
+      - /home/pwuser:rw,nosuid,size=64m
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8090"
+      BROWSER_INTERNAL_TOKEN: "${BROWSER_INTERNAL_TOKEN:?BROWSER_INTERNAL_TOKEN es obligatorio}"
+      WEB_ALLOWED_DOMAINS: "${WEB_ALLOWED_DOMAINS:-gob.mx}"
+      BROWSER_MAX_SESSIONS: "${BROWSER_MAX_SESSIONS:-2}"
+      BROWSER_SESSION_TTL_MS: "${BROWSER_SESSION_TTL_MS:-90000}"
+      BROWSER_OPERATION_TIMEOUT_MS: "${BROWSER_OPERATION_TIMEOUT_MS:-15000}"
+      BROWSER_STOP_ON_UNAUTHORIZED_DOMAIN: "${BROWSER_STOP_ON_UNAUTHORIZED_DOMAIN:-false}"
+      EGRESS_PROXY_URL: "http://egress-proxy:3128"
+      REQUIRE_EXTERNAL_EGRESS_PROXY: "true"
+    cpus: "1.00"
+    mem_limit: "1g"
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # IMPORTANTE: NO publicar puerto 8090 al host.
+    # Solo accesible por DNS interno http://browser-worker:8090 en expedia_browser_internal.
+    networks:
+      - expedia_browser_internal
+
+networks:
+  expedia_browser_internal:
+    driver: bridge
+    internal: true
+  expedia_egress_external:
+    driver: bridge
+  expedia_engine_external:
+    driver: bridge

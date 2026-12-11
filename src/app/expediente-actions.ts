@@ -5,6 +5,12 @@ import { getCaseOverview } from "@/features/cases/overview";
 import { resolveApprovalReview } from "@/features/cases/approval-review";
 import type { InformationResponse } from "@/features/cases/information";
 import { recordApproval } from "@/features/cases/records";
+import {
+  executeRetryCaseResume,
+  executeSaveInformationWithResume,
+  resumeCaseInEngine,
+  type RetryResumeOutcome,
+} from "@/lib/engine/resume";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { BackendError, requireUuid } from "@/lib/supabase/errors";
 import { getSession } from "@/lib/supabase/session";
@@ -39,7 +45,7 @@ export async function decideApproval(input: Parameters<typeof recordApproval>[1]
 }
 
 export async function saveInformation(input: InformationResponse): Promise<
-  { revision: number } | { error: string; field?: boolean }
+  { revision: number; resumePending?: boolean; notice?: string } | { error: string; field?: boolean }
 > {
   try {
     const session = await getSession();
@@ -49,24 +55,52 @@ export async function saveInformation(input: InformationResponse): Promise<
       || (input.text !== null && (typeof input.text !== "string" || input.text.length > 2000))) {
       return { error: "Revisa tu respuesta e inténtalo de nuevo.", field: true };
     }
-    const { data, error } = await createAdminClient().rpc("save_case_information", {
-      p_owner: session.user.id,
-      p_case: requireUuid(input.caseId),
-      p_request: requireUuid(input.requestId),
-      p_revision: input.revision,
-      p_text: input.text?.trim() ?? null,
-      p_document: input.documentId === null ? null : requireUuid(input.documentId),
-      p_submit: input.submit,
+    const caseId = requireUuid(input.caseId);
+    const requestId = requireUuid(input.requestId);
+    const documentId = input.documentId === null ? null : requireUuid(input.documentId);
+
+    return await executeSaveInformationWithResume(caseId, input.submit, {
+      saveRpc: async () => {
+        const { data, error } = await createAdminClient().rpc("save_case_information", {
+          p_owner: session.user.id,
+          p_case: caseId,
+          p_request: requestId,
+          p_revision: input.revision,
+          p_text: input.text?.trim() ?? null,
+          p_document: documentId,
+          p_submit: input.submit,
+        });
+        if (error) return { errorMessage: error.message };
+        return { revision: data };
+      },
+      getAccessToken: async () => {
+        const { data } = await session.db.auth.getSession();
+        return data.session?.access_token ?? null;
+      },
+      resumeEngine: (id, token) => resumeCaseInEngine({ caseId: id, accessToken: token }),
     });
-    if (!error) return { revision: data };
-    if (error.message === "invalid_information_document") return { error: "El archivo ya no está disponible. Elige otro documento.", field: true };
-    if (error.message === "invalid_information_response") return { error: "Completa este dato antes de entregar la respuesta.", field: true };
-    if (error.message === "information_request_changed") return { error: "La respuesta cambió en otra sesión. Copia el texto que quieras conservar y actualiza la página para ver la versión guardada." };
-    if (["case_not_awaiting_information", "information_request_not_found"].includes(error.message)) {
-      return { error: "Esta solicitud de información ya no está disponible. Actualiza la página para consultar el estado del trámite." };
-    }
   } catch (error) {
     if (error instanceof BackendError) return { error: error.message };
   }
   return { error: "No pudimos confirmar que se guardó tu respuesta. Puedes reintentar sin duplicar la entrega." };
+}
+
+export async function retryCaseResume(caseId: string): Promise<RetryResumeOutcome> {
+  try {
+    const session = await getSession();
+    if (!session) {
+      return { resumed: false, error: "Inicia sesión para reanudar el trámite." };
+    }
+    const validCaseId = requireUuid(caseId);
+    return await executeRetryCaseResume(validCaseId, {
+      getAccessToken: async () => {
+        const { data } = await session.db.auth.getSession();
+        return data.session?.access_token ?? null;
+      },
+      resumeEngine: (id, token) => resumeCaseInEngine({ caseId: id, accessToken: token }),
+    });
+  } catch (error) {
+    if (error instanceof BackendError) return { resumed: false, error: error.message };
+  }
+  return { resumed: false, error: "No pudimos reanudar el trámite en este momento. Inténtalo de nuevo." };
 }

@@ -1,0 +1,24 @@
+# Proxy de egress independiente y endurecido para ExpedIA Browser Worker.
+# Solo permite túneles HTTPS CONNECT (puerto 443) hacia dominios en WEB_ALLOWED_DOMAINS,
+# validando DNS y bloqueando IPs privadas/metadata y DNS rebinding.
+FROM golang:1.24-alpine AS builder
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/expedia-egress-proxy ./cmd/expedia-egress-proxy
+COPY internal/web ./internal/web
+
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/expedia-egress-proxy ./cmd/expedia-egress-proxy
+
+FROM gcr.io/distroless/static-debian12:nonroot
+
+ENV EGRESS_PROXY_ADDR=:3128 \
+    WEB_ALLOWED_DOMAINS=gob.mx
+
+COPY --from=builder /out/expedia-egress-proxy /expedia-egress-proxy
+
+USER nonroot:nonroot
+EXPOSE 3128
+
+ENTRYPOINT ["/expedia-egress-proxy"]

@@ -34,12 +34,15 @@ Copia `.env.example` a `.env` dentro de `backend/` (nunca subas `.env` a Git ni 
 | `SUPABASE_PUBLISHABLE_KEY` | Solo si `AUTH_VERIFY_ACTIVE_SESSION=true` | Verificación de sesión activa en `/auth/v1/user`. |
 | `LLM_PROVIDER` | No (`stub`) | `stub` (cero créditos) o `openrouter`. |
 | `OPENROUTER_API_KEY` | Si `LLM_PROVIDER=openrouter` | Clave de API de OpenRouter (exclusiva del backend Go, redactada en logs). |
-| `OPENROUTER_MODEL` | Si `LLM_PROVIDER=openrouter` | Modelo configurable (no se fija modelo costoso por defecto; p. ej. `google/gemini-2.5-flash-lite` o `openai/gpt-4o-mini`). |
+| `OPENROUTER_MODEL` | Si `LLM_PROVIDER=openrouter` | Modelo configurable (candidato actual: `qwen/qwen4-35b-a3b`). |
 | `OPENROUTER_BASE_URL` | No (`https://openrouter.ai/api/v1`) | URL base compatible con Chat Completions. |
-| `OPENROUTER_MAX_OUTPUT_TOKENS` | No (`1200`) | Límite de tokens de salida por llamada al modelo. |
-| `AGENT_MAX_STEPS` | No (`6`) | Máximo de iteraciones del ciclo autónomo por ejecución. |
+| `OPENROUTER_MAX_OUTPUT_TOKENS` | No (`800`) | Límite de tokens de salida por llamada al modelo. |
+| `OPENROUTER_MAX_RETRIES` | No (`0`) | Reintentos HTTP ante errores transitorios. `0` significa exactamente **un solo intento HTTP** (sin reintentos ocultos). |
+| `OPENROUTER_REASONING_EFFORT` | No (`low`) | Control del parámetro oficial `reasoning` de OpenRouter: `none` (`enabled: false, exclude: true`), `minimal`, `low`, `medium` o `high` (siempre con `exclude: true`). |
+| `AGENT_MAX_STEPS` | No (`5`) | Máximo de iteraciones del ciclo autónomo por ejecución. |
 | `AGENT_MAX_MODEL_CALLS` | No (`AGENT_MAX_STEPS`) | Máximo de llamadas al modelo por ejecución. |
-| `AGENT_TIMEOUT` | No (`30s`) | Timeout por llamada al modelo. |
+| `AGENT_MAX_INPUT_CHARS` | No (`30000`) | Presupuesto global de caracteres acumulados (sistema, usuario, contexto, resultados de herramientas, documentos e historial de *tool calls*). Si se supera, no se envía la solicitud ni se trunca silenciosamente. |
+| `AGENT_TIMEOUT` | No (`25s`) | Timeout por llamada al modelo. |
 
 ## Herramientas autorizadas (Fase 3A)
 
@@ -53,6 +56,16 @@ El registro centralizado (`internal/tools`) valida rol, nivel de permiso, esquem
 6. `finish_task` (`case_write`): cierra la etapa actual con evidencia verificada y un resumen en español cotidiano.
 
 Las herramientas externas sensibles (navegación web, pagos, firmas, envíos) permanecen bloqueadas en Fase 3A.
+
+## Motor y navegador en Docker Compose
+
+Desde la raíz, ejecuta `docker compose --env-file backend/.env -f docker-compose.browser.yml --profile engine up -d --build --wait`. El motor escucha en `127.0.0.1:8080` y llama al Browser Worker en `http://browser-worker:8090` por la red interna. Los tres contenedores reciben la misma variable `WEB_ALLOWED_DOMAINS`.
+
+Para Supabase local en Docker Desktop, usa `host.docker.internal` en `SUPABASE_URL` y `DATABASE_URL`. Configura `SUPABASE_JWT_ISSUER` con el emisor que aparece en los JWT de Supabase, que puede usar la dirección del host. Si la prueba parte de una URL oficial conocida, `SEARCH_PROVIDER=disabled` deshabilita la búsqueda externa. Para bloquear y detener la sesión cuando una petición o redirección salga de la lista de dominios, activa `BROWSER_STOP_ON_UNAUTHORIZED_DOMAIN=true`.
+
+Para comprobar el navegador antes de iniciar una investigación, usa su `/healthz` desde el motor y verifica `active_sessions`. Si abres una sesión autenticada de diagnóstico, ciérrala antes de iniciar la investigación. Con `BROWSER_MAX_SESSIONS=1`, una sesión de diagnóstico activa ocupa la plaza de la investigación.
+
+Para mostrar el historial por SSE en la interfaz, configura `EXPEDIA_ENGINE_URL` en el servidor Next.js.
 
 ## Comandos locales (sin consumir OpenRouter)
 
@@ -72,16 +85,19 @@ docker run --rm --add-host=host.docker.internal:host-gateway -e "DATABASE_URL=po
 ## Guía para una única prueba real controlada con OpenRouter
 
 1. Asegúrate de tener corriendo Supabase local (`npx --yes supabase@3.6.0 status`) y obtén tu `service_role` key local.
-2. Define en tu sesión (sin guardar en Git) un modelo económico y límites conservadores:
+2. Define en tu sesión o `backend/.env` (ignorado por Git) el modelo candidato y límites conservadores:
    - `LLM_PROVIDER=openrouter`
    - `OPENROUTER_API_KEY=<tu_clave_openrouter>`
-   - `OPENROUTER_MODEL=google/gemini-2.5-flash-lite` (o `openai/gpt-4o-mini`)
-   - `OPENROUTER_MAX_OUTPUT_TOKENS=1200`
-   - `AGENT_MAX_STEPS=6`
-   - `AGENT_MAX_MODEL_CALLS=6`
-   - `AGENT_TIMEOUT=30s`
+   - `OPENROUTER_MODEL=qwen/qwen4-35b-a3b`
+   - `OPENROUTER_MAX_OUTPUT_TOKENS=800`
+   - `OPENROUTER_MAX_RETRIES=0` (un solo intento HTTP, sin reintentos ocultos)
+   - `OPENROUTER_REASONING_EFFORT=low` (o `none` para desactivar el razonamiento)
+   - `AGENT_MAX_STEPS=5`
+   - `AGENT_MAX_MODEL_CALLS=5`
+   - `AGENT_MAX_INPUT_CHARS=30000`
+   - `AGENT_TIMEOUT=25s`
    - `WORKER_CONCURRENCY=1`
-   - `WORKER_MAX_ATTEMPTS=1` (evita reintentos automáticos durante tu primera prueba controlada)
+   - `WORKER_MAX_ATTEMPTS=1` (un solo intento de ejecución)
 3. Inicia el backend en modo `ENGINE_MODE=all`.
 4. Crea un expediente de prueba (por ejemplo: *"Necesito solicitar una beca de posgrado. Tengo mi CURP y constancia de estudios."*) y sube opcionalmente un PDF de prueba desde la interfaz o API.
 5. Llama una sola vez a `POST /v1/cases/{id}/start` con el JWT del usuario propietario y observa el progreso en vivo en `GET /v1/cases/{id}/events` (SSE) y el consumo exacto (`prompt_tokens`, `completion_tokens`, `cost_usd`) en el log `agent_run_usage`.

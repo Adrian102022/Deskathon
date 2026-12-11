@@ -198,7 +198,7 @@ func TestOpenRouterProviderTimeoutAndCancellation(t *testing.T) {
 		Model:          "test/model",
 		BaseURL:        srv.URL,
 		CallTimeout:    60 * time.Millisecond,
-		MaxRetries:     -1,
+		MaxRetries:     0,
 		RetryBaseDelay: 5 * time.Millisecond,
 	})
 	if err != nil {
@@ -224,5 +224,133 @@ func TestOpenRouterProviderTimeoutAndCancellation(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+func TestOpenRouterProviderZeroRetriesMeansSingleHTTPAttempt(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"code":429,"message":"rate limit"}}`))
+	}))
+	defer srv.Close()
+
+	prov, err := NewOpenRouterProvider(OpenRouterConfig{
+		APIKey:         "sk-or-zero-retry-secret",
+		Model:          "qwen/qwen4-35b-a3b",
+		BaseURL:        srv.URL,
+		MaxRetries:     0, // Strictly 0 retries -> exactly 1 HTTP attempt.
+		RetryBaseDelay: 5 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = prov.Complete(context.Background(), CompletionRequest{
+		Messages: []Message{{Role: "user", Content: "Hola"}},
+	})
+	if err == nil {
+		t.Fatal("expected HTTP 429 error")
+	}
+	if attempts.Load() != 1 {
+		t.Fatalf("expected strictly 1 HTTP attempt when MaxRetries=0, got %d", attempts.Load())
+	}
+	if strings.Contains(err.Error(), "sk-or-zero-retry-secret") {
+		t.Fatalf("API key leaked into error: %v", err)
+	}
+}
+
+func TestOpenRouterProviderModelAndReasoningConfig(t *testing.T) {
+	tests := []struct {
+		name            string
+		reasoningEffort string
+		wantPresent     bool
+		wantEffort      string
+		wantEnabledPtr  *bool
+		wantExclude     bool
+	}{
+		{
+			name:            "low reasoning effort",
+			reasoningEffort: "low",
+			wantPresent:     true,
+			wantEffort:      "low",
+			wantExclude:     true,
+		},
+		{
+			name:            "disabled reasoning (none)",
+			reasoningEffort: "none",
+			wantPresent:     true,
+			wantEnabledPtr:  func() *bool { b := false; return &b }(),
+			wantExclude:     true,
+		},
+		{
+			name:            "omitted when empty",
+			reasoningEffort: "",
+			wantPresent:     false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var captured map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&captured)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{
+					"id": "gen-qwen-1",
+					"model": "qwen/qwen4-35b-a3b",
+					"choices": [{"finish_reason":"stop","message":{"role":"assistant","content":"OK"}}],
+					"usage": {"prompt_tokens": 20, "completion_tokens": 5, "total_tokens": 25}
+				}`))
+			}))
+			defer srv.Close()
+
+			prov, err := NewOpenRouterProvider(OpenRouterConfig{
+				APIKey:          "sk-or-test",
+				Model:           "qwen/qwen4-35b-a3b",
+				BaseURL:         srv.URL,
+				MaxOutputTokens: 800,
+				MaxRetries:      0,
+				ReasoningEffort: tc.reasoningEffort,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			resp, err := prov.Complete(context.Background(), CompletionRequest{
+				Messages: []Message{{Role: "user", Content: "Prueba"}},
+			})
+			if err != nil {
+				t.Fatalf("Complete failed: %v", err)
+			}
+			if captured["model"] != "qwen/qwen4-35b-a3b" || resp.Model != "qwen/qwen4-35b-a3b" {
+				t.Fatalf("expected configured model qwen/qwen4-35b-a3b, req=%v resp=%q", captured["model"], resp.Model)
+			}
+
+			rawReasoning, present := captured["reasoning"]
+			if present != tc.wantPresent {
+				t.Fatalf("reasoning present=%v, want %v (payload=%v)", present, tc.wantPresent, captured)
+			}
+			if !tc.wantPresent {
+				return
+			}
+			rm, ok := rawReasoning.(map[string]any)
+			if !ok {
+				t.Fatalf("expected reasoning object, got %T", rawReasoning)
+			}
+			if tc.wantEffort != "" && rm["effort"] != tc.wantEffort {
+				t.Fatalf("expected reasoning.effort=%q, got %v", tc.wantEffort, rm["effort"])
+			}
+			if tc.wantEnabledPtr != nil {
+				if en, ok := rm["enabled"].(bool); !ok || en != *tc.wantEnabledPtr {
+					t.Fatalf("expected reasoning.enabled=%v, got %v", *tc.wantEnabledPtr, rm["enabled"])
+				}
+			}
+			if ex, ok := rm["exclude"].(bool); !ok || ex != tc.wantExclude {
+				t.Fatalf("expected reasoning.exclude=%v, got %v", tc.wantExclude, rm["exclude"])
+			}
+		})
 	}
 }

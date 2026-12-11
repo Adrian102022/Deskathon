@@ -16,13 +16,13 @@ import (
 
 const (
 	defaultOpenRouterBaseURL = "https://openrouter.ai/api/v1"
-	defaultCallTimeout       = 30 * time.Second
-	defaultMaxOutputTokens   = 1200
-	defaultMaxRetries        = 2
+	defaultCallTimeout       = 25 * time.Second
+	defaultMaxOutputTokens   = 800
 	maxResponseBodyBytes     = 2 << 20 // 2 MiB safety cap
 )
 
 // OpenRouterConfig configures the OpenRouter Chat Completions provider.
+// MaxRetries == 0 means strictly 0 retries (a single HTTP attempt, no hidden retries).
 type OpenRouterConfig struct {
 	APIKey          string
 	Model           string
@@ -31,6 +31,7 @@ type OpenRouterConfig struct {
 	CallTimeout     time.Duration
 	MaxRetries      int
 	RetryBaseDelay  time.Duration
+	ReasoningEffort string
 	HTTPReferer     string
 	AppTitle        string
 	HTTPClient      *http.Client
@@ -46,6 +47,7 @@ type OpenRouterProvider struct {
 	callTimeout     time.Duration
 	maxRetries      int
 	retryBaseDelay  time.Duration
+	reasoning       *ReasoningConfig
 	httpReferer     string
 	appTitle        string
 	client          *http.Client
@@ -79,9 +81,6 @@ func NewOpenRouterProvider(cfg OpenRouterConfig) (*OpenRouterProvider, error) {
 	if maxRetries < 0 {
 		maxRetries = 0
 	}
-	if cfg.MaxRetries == 0 {
-		maxRetries = defaultMaxRetries
-	}
 	retryBase := cfg.RetryBaseDelay
 	if retryBase <= 0 {
 		retryBase = 400 * time.Millisecond
@@ -103,11 +102,31 @@ func NewOpenRouterProvider(cfg OpenRouterConfig) (*OpenRouterProvider, error) {
 		callTimeout:     callTimeout,
 		maxRetries:      maxRetries,
 		retryBaseDelay:  retryBase,
+		reasoning:       buildReasoningConfig(cfg.ReasoningEffort),
 		httpReferer:     strings.TrimSpace(cfg.HTTPReferer),
 		appTitle:        strings.TrimSpace(cfg.AppTitle),
 		client:          client,
 		logger:          logger,
 	}, nil
+}
+
+func buildReasoningConfig(effort string) *ReasoningConfig {
+	norm := strings.ToLower(strings.TrimSpace(effort))
+	switch norm {
+	case "":
+		return nil
+	case "none":
+		disabled := false
+		return &ReasoningConfig{
+			Enabled: &disabled,
+			Exclude: true,
+		}
+	default:
+		return &ReasoningConfig{
+			Effort:  norm,
+			Exclude: true,
+		}
+	}
 }
 
 // ID returns the provider identifier.
@@ -116,13 +135,14 @@ func (p *OpenRouterProvider) ID() string {
 }
 
 type orChatRequest struct {
-	Model          string          `json:"model"`
-	Messages       []orMessage     `json:"messages"`
-	Tools          []orToolDef     `json:"tools,omitempty"`
-	ToolChoice     string          `json:"tool_choice,omitempty"`
-	MaxTokens      int             `json:"max_tokens,omitempty"`
-	Temperature    *float64        `json:"temperature,omitempty"`
-	ResponseFormat *ResponseFormat `json:"response_format,omitempty"`
+	Model          string           `json:"model"`
+	Messages       []orMessage      `json:"messages"`
+	Tools          []orToolDef      `json:"tools,omitempty"`
+	ToolChoice     string           `json:"tool_choice,omitempty"`
+	MaxTokens      int              `json:"max_tokens,omitempty"`
+	Temperature    *float64         `json:"temperature,omitempty"`
+	ResponseFormat *ResponseFormat  `json:"response_format,omitempty"`
+	Reasoning      *ReasoningConfig `json:"reasoning,omitempty"`
 }
 
 type orMessage struct {
@@ -324,6 +344,11 @@ func (p *OpenRouterProvider) buildPayload(req CompletionRequest) (orChatRequest,
 		toolChoice = "auto"
 	}
 
+	reasoning := req.Reasoning
+	if reasoning == nil {
+		reasoning = p.reasoning
+	}
+
 	return orChatRequest{
 		Model:          model,
 		Messages:       msgs,
@@ -332,6 +357,7 @@ func (p *OpenRouterProvider) buildPayload(req CompletionRequest) (orChatRequest,
 		MaxTokens:      maxTokens,
 		Temperature:    req.Temperature,
 		ResponseFormat: req.ResponseFormat,
+		Reasoning:      reasoning,
 	}, nil
 }
 

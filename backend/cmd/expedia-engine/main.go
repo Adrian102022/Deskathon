@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/Adrian102022/Deskathon/backend/internal/auth"
+	"github.com/Adrian102022/Deskathon/backend/internal/browser"
 	"github.com/Adrian102022/Deskathon/backend/internal/config"
 	"github.com/Adrian102022/Deskathon/backend/internal/engine"
 	"github.com/Adrian102022/Deskathon/backend/internal/httpapi"
@@ -18,6 +19,7 @@ import (
 	"github.com/Adrian102022/Deskathon/backend/internal/storage"
 	"github.com/Adrian102022/Deskathon/backend/internal/store"
 	"github.com/Adrian102022/Deskathon/backend/internal/tools"
+	"github.com/Adrian102022/Deskathon/backend/internal/web"
 )
 
 func main() {
@@ -71,6 +73,12 @@ func run() error {
 
 	var provider llm.Provider
 	var orchestrator *engine.Orchestrator
+	var browserSessions *browser.RunSessionManager
+	defer func() {
+		if browserSessions != nil {
+			_ = browserSessions.CloseAll(context.Background())
+		}
+	}()
 
 	switch cfg.LLMProvider {
 	case config.LLMProviderOpenRouter:
@@ -80,6 +88,8 @@ func run() error {
 			BaseURL:         cfg.OpenRouterBaseURL,
 			MaxOutputTokens: cfg.OpenRouterMaxOutputToken,
 			CallTimeout:     cfg.AgentTimeout,
+			MaxRetries:      cfg.OpenRouterMaxRetries,
+			ReasoningEffort: cfg.OpenRouterReasoning,
 			HTTPReferer:     cfg.OpenRouterHTTPReferer,
 			AppTitle:        cfg.OpenRouterAppTitle,
 			Logger:          logger,
@@ -105,6 +115,51 @@ func run() error {
 			return err
 		}
 
+		webPolicy, err := web.NewDomainPolicy(web.PolicyConfig{
+			AllowedDomains: cfg.WebAllowedDomains,
+		})
+		if err != nil {
+			return err
+		}
+		var searchProv web.SearchProvider = web.NewStubSearchProvider(webPolicy, nil)
+		if cfg.SearchProvider == config.SearchProviderTavily {
+			tp, err := web.NewTavilyProvider(web.TavilyConfig{
+				APIKey:  cfg.TavilyAPIKey,
+				BaseURL: cfg.TavilyBaseURL,
+				Timeout: cfg.SearchTimeout,
+				Policy:  webPolicy,
+			})
+			if err != nil {
+				return err
+			}
+			searchProv = tp
+		}
+		if cfg.SearchProvider != config.SearchProviderDisabled {
+			if err := tools.RegisterSearchTool(toolReg, searchProv, webPolicy); err != nil {
+				return err
+			}
+		}
+
+		if cfg.BrowserWorkerURL != "" {
+			bwClient, err := browser.NewClient(browser.ClientConfig{
+				BaseURL:       cfg.BrowserWorkerURL,
+				InternalToken: cfg.BrowserInternalToken,
+				Timeout:       cfg.BrowserTimeout,
+			})
+			if err != nil {
+				return err
+			}
+			bwSessions, err := browser.NewRunSessionManager(bwClient, webPolicy, cfg.BrowserSessionTTL, cfg.BrowserTimeout)
+			if err != nil {
+				return err
+			}
+			if err := tools.RegisterBrowserTools(toolReg, bwSessions, webPolicy, taskStore, objStore); err != nil {
+				return err
+			}
+			browserSessions = bwSessions
+			logger.Info("browser_worker_integration_enabled", slog.Any("browser_client", bwClient))
+		}
+
 		orchestrator = engine.NewOrchestrator(taskStore, provider).WithAutonomousAgent(
 			engine.AgentConfig{
 				Enabled:         true,
@@ -112,6 +167,7 @@ func run() error {
 				MaxSteps:        cfg.AgentMaxSteps,
 				MaxModelCalls:   cfg.AgentMaxModelCalls,
 				MaxOutputTokens: cfg.OpenRouterMaxOutputToken,
+				MaxInputChars:   cfg.AgentMaxInputChars,
 				CallTimeout:     cfg.AgentTimeout,
 			},
 			toolReg,
@@ -119,6 +175,9 @@ func run() error {
 			broker.Publish,
 			logger,
 		)
+		if browserSessions != nil {
+			orchestrator = orchestrator.WithBrowserSessionCloser(browserSessions)
+		}
 	default:
 		provider = llm.NewStubProvider(llm.WithStageDelay(cfg.StubStageDelay))
 		orchestrator = engine.NewOrchestrator(taskStore, provider)

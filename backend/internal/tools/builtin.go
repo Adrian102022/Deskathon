@@ -254,7 +254,7 @@ func RegisterBuiltinTools(reg *Registry, toolStore store.AgentToolStore, objStor
 		},
 		{
 			ID:               "create_artifact",
-			Description:      "Crea y guarda un documento de trabajo en PDF (plan, resumen o lista de verificación) dentro del expediente autorizado. Nunca inventes comprobantes oficiales ni resultados de trámites externos no realizados.",
+			Description:      "Crea y guarda un documento de trabajo en PDF usando datos estructurados y compactos (Go genera la plantilla y el PDF). Nunca inventes comprobantes oficiales ni trámites externos no realizados.",
 			Permission:       PermissionCaseWrite,
 			Transport:        TransportInternal,
 			Effect:           domain.EffectReversible,
@@ -265,7 +265,33 @@ func RegisterBuiltinTools(reg *Registry, toolStore store.AgentToolStore, objStor
 				"properties": map[string]any{
 					"title": map[string]any{
 						"type":        "string",
-						"description": "Título claro del documento de trabajo (1 a 120 caracteres).",
+						"description": "Título breve del documento de trabajo (1 a 120 caracteres).",
+					},
+					"institution": map[string]any{
+						"type":        "string",
+						"description": "Institución o dependencia del trámite (opcional, máx. 160 caracteres).",
+					},
+					"program": map[string]any{
+						"type":        "string",
+						"description": "Programa, beca o modalidad del trámite (opcional, máx. 160 caracteres).",
+					},
+					"objective": map[string]any{
+						"type":        "string",
+						"description": "Objetivo concreto en 1 oración (opcional, máx. 300 caracteres).",
+					},
+					"summary": map[string]any{
+						"type":        "string",
+						"description": "Resumen claro y breve en español (1 a 600 caracteres).",
+					},
+					"requirements": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Lista compacta de requisitos identificados (máx. 20 elementos).",
+					},
+					"next_steps": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Lista compacta de próximos pasos concretos (máx. 20 elementos).",
 					},
 					"file_name": map[string]any{
 						"type":        "string",
@@ -276,26 +302,30 @@ func RegisterBuiltinTools(reg *Registry, toolStore store.AgentToolStore, objStor
 						"enum":        []string{"report", "export"},
 						"description": "Tipo de documento de trabajo ('report' o 'export'). No puede ser 'receipt'.",
 					},
-					"content": map[string]any{
-						"type":        "string",
-						"description": "Contenido estructurado y claro en español (1 a 12000 caracteres).",
-					},
 				},
-				"required":             []string{"title", "content"},
+				"required":             []string{"title", "summary"},
 				"additionalProperties": false,
 			},
 			Execute: func(ctx context.Context, execCtx ExecutionContext, rawArgs json.RawMessage) (Result, error) {
 				var args struct {
-					Title    string `json:"title"`
-					FileName string `json:"file_name"`
-					Kind     string `json:"kind"`
-					Content  string `json:"content"`
+					Title        string   `json:"title"`
+					Institution  string   `json:"institution"`
+					Program      string   `json:"program"`
+					Objective    string   `json:"objective"`
+					Summary      string   `json:"summary"`
+					Requirements []string `json:"requirements"`
+					NextSteps    []string `json:"next_steps"`
+					FileName     string   `json:"file_name"`
+					Kind         string   `json:"kind"`
 				}
 				if err := decodeStrictArgs(rawArgs, &args); err != nil {
 					return Result{}, err
 				}
 				title := strings.TrimSpace(args.Title)
-				content := strings.TrimSpace(args.Content)
+				summary := strings.TrimSpace(args.Summary)
+				institution := strings.TrimSpace(args.Institution)
+				program := strings.TrimSpace(args.Program)
+				objective := strings.TrimSpace(args.Objective)
 				kind := strings.TrimSpace(args.Kind)
 				if kind == "" {
 					kind = "report"
@@ -303,15 +333,32 @@ func RegisterBuiltinTools(reg *Registry, toolStore store.AgentToolStore, objStor
 				if tLen := len([]rune(title)); tLen < 1 || tLen > 120 {
 					return Result{}, fmt.Errorf("%w: title debe tener entre 1 y 120 caracteres", domain.ErrInvalidInput)
 				}
-				if cLen := len([]rune(content)); cLen < 1 || cLen > 12000 {
-					return Result{}, fmt.Errorf("%w: content debe tener entre 1 y 12000 caracteres", domain.ErrInvalidInput)
+				if sLen := len([]rune(summary)); sLen < 1 || sLen > 600 {
+					return Result{}, fmt.Errorf("%w: summary debe tener entre 1 y 600 caracteres", domain.ErrInvalidInput)
+				}
+				if len([]rune(institution)) > 160 || len([]rune(program)) > 160 || len([]rune(objective)) > 300 {
+					return Result{}, fmt.Errorf("%w: institution, program u objective exceden la longitud permitida", domain.ErrInvalidInput)
+				}
+				if len(args.Requirements) > 20 || len(args.NextSteps) > 20 {
+					return Result{}, fmt.Errorf("%w: máximo 20 elementos en requirements y next_steps", domain.ErrInvalidInput)
 				}
 				if kind != "report" && kind != "export" {
 					return Result{}, fmt.Errorf("%w: kind debe ser 'report' o 'export'", domain.ErrInvalidInput)
 				}
 
 				fileName := sanitizePDFFileName(args.FileName, title)
-				pdfBytes := storage.GenerateSimplePDF(title, content)
+				pdfBytes := storage.RenderWorkplanPDF(storage.WorkplanTemplate{
+					Title:        title,
+					Institution:  institution,
+					Program:      program,
+					Objective:    objective,
+					Summary:      summary,
+					Requirements: args.Requirements,
+					NextSteps:    args.NextSteps,
+				})
+				if err := storage.ValidatePDFBytes(pdfBytes); err != nil {
+					return Result{}, fmt.Errorf("error validando PDF generado: %w", err)
+				}
 
 				rec, err := toolStore.CreateCaseArtifact(ctx, store.ArtifactCreateSpec{
 					Kind:        kind,

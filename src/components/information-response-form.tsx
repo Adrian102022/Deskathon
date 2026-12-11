@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { saveInformation } from "@/app/expediente-actions";
+import { ResumeRetryBanner } from "@/components/resume-retry-banner";
 import type { InformationRequest } from "@/features/cases/information";
 import type { StoredCaseFile } from "@/features/cases/overview";
 
@@ -16,6 +17,7 @@ export function InformationResponseForm({ caseId, request, files }: Readonly<{
   const [message, setMessage] = useState(request.revision > 0 ? "Recuperamos tu borrador guardado." : "");
   const [error, setError] = useState<{ text: string; field?: boolean }>();
   const [submitted, setSubmitted] = useState(false);
+  const [resumeNotice, setResumeNotice] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const textControl = useRef<HTMLTextAreaElement>(null);
   const documentControl = useRef<HTMLSelectElement>(null);
@@ -27,7 +29,12 @@ export function InformationResponseForm({ caseId, request, files }: Readonly<{
     if (field) (isDocument ? documentControl.current : textControl.current)?.focus();
   }
 
-  if (submitted) return <p role="status" className="text-sm">Tu respuesta quedó registrada en el expediente.</p>;
+  if (submitted) {
+    if (resumeNotice) {
+      return <ResumeRetryBanner caseId={caseId} initialNotice={resumeNotice} />;
+    }
+    return <p role="status" className="text-sm">Tu respuesta quedó registrada en el expediente.</p>;
+  }
 
   return (
     <form className="space-y-3" onSubmit={(event) => {
@@ -51,6 +58,12 @@ export function InformationResponseForm({ caseId, request, files }: Readonly<{
           setRevision(result.revision);
           if (submit) {
             setSubmitted(true);
+            if (result.resumePending) {
+              setResumeNotice(
+                result.notice ??
+                  "Tu respuesta quedó guardada, pero la reanudación automática está pendiente.",
+              );
+            }
             document.getElementById("datos-solicitados")?.focus();
             router.refresh();
           } else {

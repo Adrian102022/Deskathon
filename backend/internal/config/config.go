@@ -36,6 +36,15 @@ const (
 	LLMProviderOpenRouter LLMProviderMode = "openrouter"
 )
 
+// SearchProviderMode selects whether and how to expose the official search tool.
+type SearchProviderMode string
+
+const (
+	SearchProviderStub     SearchProviderMode = "stub"
+	SearchProviderTavily   SearchProviderMode = "tavily"
+	SearchProviderDisabled SearchProviderMode = "disabled"
+)
+
 // Config holds runtime settings loaded strictly from environment variables.
 type Config struct {
 	Port                    int
@@ -74,11 +83,27 @@ type Config struct {
 	OpenRouterModel          string
 	OpenRouterBaseURL        string
 	OpenRouterMaxOutputToken int
+	OpenRouterMaxRetries     int
+	OpenRouterReasoning      string
 	OpenRouterHTTPReferer    string
 	OpenRouterAppTitle       string
 	AgentMaxSteps            int
 	AgentMaxModelCalls       int
+	AgentMaxInputChars       int
 	AgentTimeout             time.Duration
+
+	// Phase 3B.1: Official web search & allowlist policy (server-only).
+	SearchProvider    SearchProviderMode
+	TavilyAPIKey      string
+	TavilyBaseURL     string
+	SearchTimeout     time.Duration
+	WebAllowedDomains []string
+
+	// Phase 3B.3: Internal Browser Worker integration (server-only, never exposed to model/browser).
+	BrowserWorkerURL     string
+	BrowserInternalToken string
+	BrowserTimeout       time.Duration
+	BrowserSessionTTL    time.Duration
 }
 
 // Load reads and validates configuration from environment variables.
@@ -234,7 +259,7 @@ func LoadFromLookup(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, errors.New("config: OPENROUTER_BASE_URL debe ser una URL http/https válida")
 	}
 
-	openRouterMaxOut, err := parsePositiveInt("OPENROUTER_MAX_OUTPUT_TOKENS", get("OPENROUTER_MAX_OUTPUT_TOKENS", "1200"))
+	openRouterMaxOut, err := parsePositiveInt("OPENROUTER_MAX_OUTPUT_TOKENS", get("OPENROUTER_MAX_OUTPUT_TOKENS", "800"))
 	if err != nil {
 		return Config{}, err
 	}
@@ -242,7 +267,22 @@ func LoadFromLookup(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, errors.New("config: OPENROUTER_MAX_OUTPUT_TOKENS no puede superar 16384")
 	}
 
-	agentMaxSteps, err := parsePositiveInt("AGENT_MAX_STEPS", get("AGENT_MAX_STEPS", "6"))
+	openRouterMaxRetries, err := parseNonNegativeInt("OPENROUTER_MAX_RETRIES", get("OPENROUTER_MAX_RETRIES", "0"))
+	if err != nil {
+		return Config{}, err
+	}
+	if openRouterMaxRetries > 5 {
+		return Config{}, errors.New("config: OPENROUTER_MAX_RETRIES no puede superar 5")
+	}
+
+	openRouterReasoning := strings.ToLower(get("OPENROUTER_REASONING_EFFORT", "low"))
+	switch openRouterReasoning {
+	case "", "none", "minimal", "low", "medium", "high":
+	default:
+		return Config{}, fmt.Errorf("config: OPENROUTER_REASONING_EFFORT inválido %q (use none, minimal, low, medium o high)", openRouterReasoning)
+	}
+
+	agentMaxSteps, err := parsePositiveInt("AGENT_MAX_STEPS", get("AGENT_MAX_STEPS", "5"))
 	if err != nil {
 		return Config{}, err
 	}
@@ -259,7 +299,15 @@ func LoadFromLookup(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, errors.New("config: AGENT_MAX_MODEL_CALLS no puede superar 50")
 	}
 
-	agentTimeout, err := parseDuration("AGENT_TIMEOUT", get("AGENT_TIMEOUT", "30s"))
+	agentMaxInputChars, err := parsePositiveInt("AGENT_MAX_INPUT_CHARS", get("AGENT_MAX_INPUT_CHARS", "30000"))
+	if err != nil {
+		return Config{}, err
+	}
+	if agentMaxInputChars > 500000 {
+		return Config{}, errors.New("config: AGENT_MAX_INPUT_CHARS no puede superar 500000")
+	}
+
+	agentTimeout, err := parseDuration("AGENT_TIMEOUT", get("AGENT_TIMEOUT", "25s"))
 	if err != nil {
 		return Config{}, err
 	}
@@ -271,6 +319,59 @@ func LoadFromLookup(lookup func(string) (string, bool)) (Config, error) {
 		if openRouterModel == "" {
 			return Config{}, errors.New("config: OPENROUTER_MODEL es obligatoria cuando LLM_PROVIDER=openrouter (no se fija un modelo costoso por defecto)")
 		}
+	}
+
+	searchProvider := SearchProviderMode(strings.ToLower(get("SEARCH_PROVIDER", string(SearchProviderStub))))
+	switch searchProvider {
+	case SearchProviderStub, SearchProviderTavily, SearchProviderDisabled:
+	default:
+		return Config{}, fmt.Errorf("config: SEARCH_PROVIDER inválido %q (use stub, tavily o disabled)", searchProvider)
+	}
+	tavilyAPIKey := get("TAVILY_API_KEY", "")
+	tavilyBaseURL := strings.TrimRight(get("TAVILY_BASE_URL", "https://api.tavily.com"), "/")
+	parsedTavily, err := url.Parse(tavilyBaseURL)
+	if err != nil || (parsedTavily.Scheme != "http" && parsedTavily.Scheme != "https") || parsedTavily.Host == "" {
+		return Config{}, errors.New("config: TAVILY_BASE_URL debe ser una URL http/https válida")
+	}
+	if searchProvider == SearchProviderTavily && tavilyAPIKey == "" {
+		return Config{}, errors.New("config: TAVILY_API_KEY es obligatoria cuando SEARCH_PROVIDER=tavily")
+	}
+	searchTimeout, err := parseDuration("SEARCH_TIMEOUT", get("SEARCH_TIMEOUT", "15s"))
+	if err != nil {
+		return Config{}, err
+	}
+	rawDomains := strings.Split(get("WEB_ALLOWED_DOMAINS", "gob.mx"), ",")
+	webAllowedDomains := make([]string, 0, len(rawDomains))
+	for _, d := range rawDomains {
+		if t := strings.TrimSpace(d); t != "" {
+			webAllowedDomains = append(webAllowedDomains, t)
+		}
+	}
+	if len(webAllowedDomains) == 0 {
+		return Config{}, errors.New("config: WEB_ALLOWED_DOMAINS debe contener al menos un dominio permitido")
+	}
+
+	browserWorkerURL := strings.TrimRight(get("BROWSER_WORKER_URL", ""), "/")
+	browserInternalToken := get("BROWSER_INTERNAL_TOKEN", "")
+	if browserWorkerURL != "" {
+		parsedBW, err := url.Parse(browserWorkerURL)
+		if err != nil || (parsedBW.Scheme != "http" && parsedBW.Scheme != "https") || parsedBW.Host == "" {
+			return Config{}, errors.New("config: BROWSER_WORKER_URL debe ser una URL http/https válida")
+		}
+		if len(browserInternalToken) < 16 {
+			return Config{}, errors.New("config: BROWSER_INTERNAL_TOKEN es obligatoria (mínimo 16 caracteres) cuando BROWSER_WORKER_URL está configurada")
+		}
+	}
+	browserTimeout, err := parseDuration("BROWSER_TIMEOUT", get("BROWSER_TIMEOUT", "20s"))
+	if err != nil {
+		return Config{}, err
+	}
+	browserSessionTTL, err := parseDuration("BROWSER_SESSION_TTL", get("BROWSER_SESSION_TTL", "90s"))
+	if err != nil {
+		return Config{}, err
+	}
+	if browserSessionTTL > 90*time.Second {
+		return Config{}, errors.New("config: BROWSER_SESSION_TTL no puede superar 90s")
 	}
 
 	return Config{
@@ -308,11 +409,23 @@ func LoadFromLookup(lookup func(string) (string, bool)) (Config, error) {
 		OpenRouterModel:          openRouterModel,
 		OpenRouterBaseURL:        openRouterBaseURL,
 		OpenRouterMaxOutputToken: openRouterMaxOut,
+		OpenRouterMaxRetries:     openRouterMaxRetries,
+		OpenRouterReasoning:      openRouterReasoning,
 		OpenRouterHTTPReferer:    get("OPENROUTER_HTTP_REFERER", ""),
 		OpenRouterAppTitle:       get("OPENROUTER_APP_TITLE", "ExpedIA"),
 		AgentMaxSteps:            agentMaxSteps,
 		AgentMaxModelCalls:       agentMaxModelCalls,
+		AgentMaxInputChars:       agentMaxInputChars,
 		AgentTimeout:             agentTimeout,
+		SearchProvider:           searchProvider,
+		TavilyAPIKey:             tavilyAPIKey,
+		TavilyBaseURL:            tavilyBaseURL,
+		SearchTimeout:            searchTimeout,
+		WebAllowedDomains:        webAllowedDomains,
+		BrowserWorkerURL:         browserWorkerURL,
+		BrowserInternalToken:     browserInternalToken,
+		BrowserTimeout:           browserTimeout,
+		BrowserSessionTTL:        browserSessionTTL,
 	}, nil
 }
 
@@ -330,9 +443,18 @@ func (c Config) LogValue() slog.Value {
 		slog.String("openrouter_model", c.OpenRouterModel),
 		slog.String("openrouter_base_url", c.OpenRouterBaseURL),
 		slog.Int("openrouter_max_output_tokens", c.OpenRouterMaxOutputToken),
+		slog.Int("openrouter_max_retries", c.OpenRouterMaxRetries),
+		slog.String("openrouter_reasoning_effort", c.OpenRouterReasoning),
 		slog.Int("agent_max_steps", c.AgentMaxSteps),
 		slog.Int("agent_max_model_calls", c.AgentMaxModelCalls),
+		slog.Int("agent_max_input_chars", c.AgentMaxInputChars),
 		slog.Duration("agent_timeout", c.AgentTimeout),
+		slog.String("search_provider", string(c.SearchProvider)),
+		slog.String("web_allowed_domains", strings.Join(c.WebAllowedDomains, ",")),
+		slog.Duration("search_timeout", c.SearchTimeout),
+		slog.String("browser_worker_url", c.BrowserWorkerURL),
+		slog.Duration("browser_timeout", c.BrowserTimeout),
+		slog.Duration("browser_session_ttl", c.BrowserSessionTTL),
 		slog.String("db_pool_mode", string(c.DBPoolMode)),
 		slog.Int("db_max_conns", int(c.DBMaxConns)),
 		slog.Int("worker_concurrency", c.WorkerConcurrency),
@@ -346,6 +468,8 @@ func (c Config) LogValue() slog.Value {
 		slog.Bool("has_jwt_secret_fallback", c.SupabaseJWTSecret != ""),
 		slog.Bool("has_service_role_key", c.SupabaseServiceRoleKey != ""),
 		slog.Bool("has_openrouter_api_key", c.OpenRouterAPIKey != ""),
+		slog.Bool("has_tavily_api_key", c.TavilyAPIKey != ""),
+		slog.Bool("has_browser_internal_token", c.BrowserInternalToken != ""),
 	)
 }
 
@@ -392,6 +516,14 @@ func parsePositiveInt(name, raw string) (int, error) {
 	v, err := strconv.Atoi(raw)
 	if err != nil || v < 1 {
 		return 0, fmt.Errorf("config: %s debe ser un entero positivo", name)
+	}
+	return v, nil
+}
+
+func parseNonNegativeInt(name, raw string) (int, error) {
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 {
+		return 0, fmt.Errorf("config: %s debe ser un entero mayor o igual a 0", name)
 	}
 	return v, nil
 }

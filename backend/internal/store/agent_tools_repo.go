@@ -7,25 +7,34 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Adrian102022/Deskathon/backend/internal/domain"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+const (
+	defaultStaleArtifactPendingAge = 30 * time.Second
+	artifactWaitPollInterval       = 30 * time.Millisecond
+	artifactMaxWaitIterations      = 150 // ~4.5s max cooperative wait for concurrent peer upload
 )
 
 // ArtifactCreateSpec defines validated metadata and binary payload for creating a case artifact.
 type ArtifactCreateSpec struct {
-	Kind        string
-	FileName    string
-	MediaType   string
-	Title       string
-	Data        []byte
-	SourceURL   string
-	Publisher   string
-	TaskID      string
-	RunID       string
-	CaseID      string
-	OwnerID     string
-	ObjectStore interface {
+	Kind            string
+	FileName        string
+	MediaType       string
+	Title           string
+	Data            []byte
+	SourceURL       string
+	Publisher       string
+	TaskID          string
+	RunID           string
+	CaseID          string
+	OwnerID         string
+	StalePendingAge time.Duration
+	ObjectStore     interface {
 		Upload(ctx context.Context, objectKey, mediaType string, data []byte) error
 		Remove(ctx context.Context, objectKey string) error
 	}
@@ -399,7 +408,9 @@ func (s *PostgresTaskStore) YieldForUserInput(ctx context.Context, claim domain.
 }
 
 // CreateCaseArtifact follows the exact ExpedIA reserve -> upload -> ready protocol
-// with strict owner_id verification and active-run fencing.
+// with strict owner_id verification, active-run fencing, and PostgreSQL-atomic (case_id, sha256)
+// deduplication (handling SQLSTATE 23505 so only one concurrent worker uploads to Storage,
+// while also recovering interrupted stale pending uploads cleanly without leaving orphan objects).
 func (s *PostgresTaskStore) CreateCaseArtifact(ctx context.Context, spec ArtifactCreateSpec) (domain.ArtifactRecord, error) {
 	if spec.ObjectStore == nil {
 		return domain.ArtifactRecord{}, fmt.Errorf("%w: el almacenamiento privado de archivos no está configurado", domain.ErrUnavailable)
@@ -407,49 +418,103 @@ func (s *PostgresTaskStore) CreateCaseArtifact(ctx context.Context, spec Artifac
 	if len(spec.Data) == 0 || len(spec.Data) > 15_000_000 {
 		return domain.ArtifactRecord{}, fmt.Errorf("%w: el tamaño del documento generado está fuera de rango", domain.ErrInvalidInput)
 	}
-	if spec.Kind != "report" && spec.Kind != "export" {
-		return domain.ArtifactRecord{}, fmt.Errorf("%w: solo se permiten documentos de trabajo tipo report o export", domain.ErrInvalidInput)
+	if spec.Kind != "report" && spec.Kind != "export" && spec.Kind != "evidence" {
+		return domain.ArtifactRecord{}, fmt.Errorf("%w: solo se permiten artefactos tipo report, export o evidence", domain.ErrInvalidInput)
 	}
 	if spec.MediaType != "application/pdf" && spec.MediaType != "image/jpeg" && spec.MediaType != "image/png" {
 		return domain.ArtifactRecord{}, fmt.Errorf("%w: tipo de archivo no soportado", domain.ErrInvalidInput)
 	}
 
+	staleAge := spec.StalePendingAge
+	if staleAge <= 0 {
+		staleAge = defaultStaleArtifactPendingAge
+	}
+
 	sum := sha256.Sum256(spec.Data)
 	shaHex := hex.EncodeToString(sum[:])
 
-	// Phase 1: Reserve source + pending artifact inside a fenced transaction.
-	tx1, err := s.pg.pool.Begin(ctx)
-	if err != nil {
-		return domain.ArtifactRecord{}, err
+	for attempt := 0; attempt < artifactMaxWaitIterations; attempt++ {
+		if ctx.Err() != nil {
+			return domain.ArtifactRecord{}, ctx.Err()
+		}
+
+		// Phase 1: Atomically reserve source + pending artifact inside a fenced transaction.
+		// PostgreSQL UNIQUE (case_id, sha256) guarantees mutual exclusion across all concurrent workers.
+		rec, isDup, err := s.reservePendingArtifact(ctx, spec, shaHex)
+		if err != nil {
+			return domain.ArtifactRecord{}, err
+		}
+		if isDup {
+			// Wait cooperatively in read-only mode until the concurrent winner marks it ready,
+			// or reclaims a stale pending upload (no repeated FOR UPDATE lock on cases while waiting).
+			resolved, ready, retryNow, err := s.waitOrReclaimDuplicateArtifact(ctx, spec, shaHex, staleAge)
+			if err != nil {
+				return domain.ArtifactRecord{}, err
+			}
+			if ready {
+				return resolved, nil
+			}
+			if retryNow {
+				continue
+			}
+			return domain.ArtifactRecord{}, fmt.Errorf("%w: tiempo de espera agotado esperando la carga concurrente del documento", domain.ErrUnavailable)
+		}
+
+		// Phase 2: Only the single reservation winner uploads bytes outside the DB transaction.
+		if err := spec.ObjectStore.Upload(ctx, rec.ObjectKey, spec.MediaType, spec.Data); err != nil {
+			// PostgreSQL rollback cannot revert Storage; explicitly clean up both sides best-effort.
+			_ = spec.ObjectStore.Remove(context.Background(), rec.ObjectKey)
+			_, _ = s.pg.pool.Exec(context.Background(), `DELETE FROM public.artifacts WHERE id = $1 AND storage_state = 'pending'`, rec.ID)
+			return domain.ArtifactRecord{}, fmt.Errorf("store: error subiendo documento generado: %w", err)
+		}
+
+		// Phase 3: Mark ready inside a fenced transaction (fires guard_file & audit_artifact).
+		if err := s.markArtifactReady(ctx, spec, rec.ID); err != nil {
+			_ = spec.ObjectStore.Remove(context.Background(), rec.ObjectKey)
+			_, _ = s.pg.pool.Exec(context.Background(), `DELETE FROM public.artifacts WHERE id = $1 AND storage_state = 'pending'`, rec.ID)
+			return domain.ArtifactRecord{}, err
+		}
+
+		rec.StorageState = "ready"
+		return rec, nil
 	}
-	defer func() { _ = tx1.Rollback(ctx) }()
+
+	return domain.ArtifactRecord{}, fmt.Errorf("%w: tiempo de espera agotado esperando la carga concurrente del documento", domain.ErrUnavailable)
+}
+
+func (s *PostgresTaskStore) reservePendingArtifact(ctx context.Context, spec ArtifactCreateSpec, shaHex string) (domain.ArtifactRecord, bool, error) {
+	tx, err := s.pg.pool.Begin(ctx)
+	if err != nil {
+		return domain.ArtifactRecord{}, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var currentStatus string
-	err = tx1.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		SELECT status::text FROM public.cases WHERE id = $1 AND owner_id = $2 FOR UPDATE
 	`, spec.CaseID, spec.OwnerID).Scan(&currentStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.ArtifactRecord{}, domain.ErrNotFound
+		return domain.ArtifactRecord{}, false, domain.ErrNotFound
 	}
 	if err != nil {
-		return domain.ArtifactRecord{}, err
+		return domain.ArtifactRecord{}, false, err
 	}
 	if currentStatus == string(domain.StatusCompleted) || currentStatus == string(domain.StatusFailed) || currentStatus == string(domain.StatusBlocked) {
-		return domain.ArtifactRecord{}, domain.ErrConflict
+		return domain.ArtifactRecord{}, false, domain.ErrConflict
 	}
 
 	if spec.RunID != "" {
 		var runActive bool
-		if err := tx1.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			SELECT EXISTS (
 				SELECT 1 FROM public.agent_runs
 				WHERE id = $1 AND case_id = $2 AND status = 'running'
 			)
 		`, spec.RunID, spec.CaseID).Scan(&runActive); err != nil {
-			return domain.ArtifactRecord{}, err
+			return domain.ArtifactRecord{}, false, err
 		}
 		if !runActive {
-			return domain.ArtifactRecord{}, domain.ErrConflict
+			return domain.ArtifactRecord{}, false, domain.ErrConflict
 		}
 	}
 
@@ -467,12 +532,12 @@ func (s *PostgresTaskStore) CreateCaseArtifact(ctx context.Context, spec Artifac
 	}
 
 	var sourceID string
-	if err := tx1.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		INSERT INTO public.sources (case_id, url, title, publisher, purpose, consulted_at)
 		VALUES ($1, $2, $3, $4, 'reference', clock_timestamp())
 		RETURNING id::text
 	`, spec.CaseID, sourceURL, title, publisher).Scan(&sourceID); err != nil {
-		return domain.ArtifactRecord{}, fmt.Errorf("store: error registrando fuente del documento: %w", err)
+		return domain.ArtifactRecord{}, false, fmt.Errorf("store: error registrando fuente del documento: %w", err)
 	}
 
 	var taskIDPtr *string
@@ -482,71 +547,164 @@ func (s *PostgresTaskStore) CreateCaseArtifact(ctx context.Context, spec Artifac
 	}
 
 	var rec domain.ArtifactRecord
-	if err := tx1.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO public.artifacts (case_id, task_id, source_id, kind, file_name, media_type, byte_size, sha256, storage_state)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending')
 		RETURNING id::text, case_id::text, task_id::text, kind, file_name, media_type, byte_size, object_key, storage_state, created_at
 	`, spec.CaseID, taskIDPtr, sourceID, spec.Kind, spec.FileName, spec.MediaType, len(spec.Data), shaHex).Scan(
 		&rec.ID, &rec.CaseID, &rec.TaskID, &rec.Kind, &rec.FileName, &rec.MediaType, &rec.ByteSize, &rec.ObjectKey, &rec.StorageState, &rec.CreatedAt,
-	); err != nil {
-		return domain.ArtifactRecord{}, fmt.Errorf("store: error reservando documento generado: %w", err)
-	}
-
-	if err := tx1.Commit(ctx); err != nil {
-		return domain.ArtifactRecord{}, fmt.Errorf("store: error confirmando reserva de documento: %w", err)
-	}
-
-	// Phase 2: Upload bytes outside DB transaction.
-	if err := spec.ObjectStore.Upload(ctx, rec.ObjectKey, spec.MediaType, spec.Data); err != nil {
-		_, _ = s.pg.pool.Exec(context.Background(), `DELETE FROM public.artifacts WHERE id = $1 AND storage_state = 'pending'`, rec.ID)
-		return domain.ArtifactRecord{}, fmt.Errorf("store: error subiendo documento generado: %w", err)
-	}
-
-	// Phase 3: Mark ready inside a fenced transaction (fires guard_file & audit_artifact).
-	tx2, err := s.pg.pool.Begin(ctx)
+	)
 	if err != nil {
-		_ = spec.ObjectStore.Remove(context.Background(), rec.ObjectKey)
-		_, _ = s.pg.pool.Exec(context.Background(), `DELETE FROM public.artifacts WHERE id = $1 AND storage_state = 'pending'`, rec.ID)
-		return domain.ArtifactRecord{}, err
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			// Rollback cleanly (discards the redundant reference source too) and signal duplicate.
+			return domain.ArtifactRecord{}, true, nil
+		}
+		return domain.ArtifactRecord{}, false, fmt.Errorf("store: error reservando documento generado: %w", err)
 	}
-	defer func() { _ = tx2.Rollback(ctx) }()
+
+	if err := tx.Commit(ctx); err != nil {
+		return domain.ArtifactRecord{}, false, fmt.Errorf("store: error confirmando reserva de documento: %w", err)
+	}
+	return rec, false, nil
+}
+
+// handleDuplicateArtifact inspects the existing row after a 23505 unique_violation:
+// - If ready: returns it directly (zero duplicate upload).
+// - If pending and stale (interrupted upload): atomically reclaims it, removes any orphan Storage object, and signals immediate retry.
+// - If pending and fresh: signals caller to wait briefly for the concurrent winner.
+func (s *PostgresTaskStore) handleDuplicateArtifact(
+	ctx context.Context,
+	spec ArtifactCreateSpec,
+	shaHex string,
+	staleAge time.Duration,
+) (rec domain.ArtifactRecord, ready bool, retryNow bool, err error) {
+	var isStale bool
+	staleMs := maxInt(1, int(staleAge.Milliseconds()))
+
+	err = s.pg.pool.QueryRow(ctx, `
+		SELECT
+			a.id::text, a.case_id::text, a.task_id::text, a.kind, a.file_name,
+			a.media_type, a.byte_size, a.object_key, a.storage_state, a.created_at,
+			(a.storage_state = 'pending' AND a.updated_at < clock_timestamp() - ($4 * interval '1 millisecond')) AS is_stale
+		FROM public.artifacts a
+		JOIN public.cases c ON c.id = a.case_id
+		WHERE a.case_id = $1 AND c.owner_id = $2 AND a.sha256 = $3
+		LIMIT 1
+	`, spec.CaseID, spec.OwnerID, shaHex, staleMs).Scan(
+		&rec.ID, &rec.CaseID, &rec.TaskID, &rec.Kind, &rec.FileName,
+		&rec.MediaType, &rec.ByteSize, &rec.ObjectKey, &rec.StorageState, &rec.CreatedAt,
+		&isStale,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Peer cleaned up its failed pending reservation; retry reservation immediately.
+		return domain.ArtifactRecord{}, false, true, nil
+	}
+	if err != nil {
+		return domain.ArtifactRecord{}, false, false, fmt.Errorf("store: error consultando artefacto existente tras 23505: %w", err)
+	}
+	if rec.StorageState == "ready" {
+		return rec, true, false, nil
+	}
+	if isStale {
+		// Atomically reclaim stale pending upload so only one worker cleans up and retries.
+		var oldObjectKey string
+		delErr := s.pg.pool.QueryRow(ctx, `
+			DELETE FROM public.artifacts
+			WHERE id = $1
+			  AND case_id = $2
+			  AND storage_state = 'pending'
+			  AND updated_at < clock_timestamp() - ($3 * interval '1 millisecond')
+			RETURNING object_key
+		`, rec.ID, spec.CaseID, staleMs).Scan(&oldObjectKey)
+		if delErr == nil {
+			// Best-effort cleanup of any partial/orphan Storage object left by the crashed upload.
+			_ = spec.ObjectStore.Remove(ctx, oldObjectKey)
+			return domain.ArtifactRecord{}, false, true, nil
+		}
+		if errors.Is(delErr, pgx.ErrNoRows) {
+			// Another worker already reclaimed or completed it; re-check immediately.
+			return domain.ArtifactRecord{}, false, true, nil
+		}
+		return domain.ArtifactRecord{}, false, false, fmt.Errorf("store: error recuperando carga incompleta de artefacto: %w", delErr)
+	}
+	return domain.ArtifactRecord{}, false, false, nil
+}
+
+func (s *PostgresTaskStore) waitOrReclaimDuplicateArtifact(
+	ctx context.Context,
+	spec ArtifactCreateSpec,
+	shaHex string,
+	staleAge time.Duration,
+) (rec domain.ArtifactRecord, ready bool, retryNow bool, err error) {
+	for i := 0; i < artifactMaxWaitIterations; i++ {
+		if ctx.Err() != nil {
+			return domain.ArtifactRecord{}, false, false, ctx.Err()
+		}
+		rec, ready, retryNow, err = s.handleDuplicateArtifact(ctx, spec, shaHex, staleAge)
+		if err != nil || ready || retryNow {
+			return rec, ready, retryNow, err
+		}
+		timer := time.NewTimer(artifactWaitPollInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return domain.ArtifactRecord{}, false, false, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return domain.ArtifactRecord{}, false, false, nil
+}
+
+func (s *PostgresTaskStore) markArtifactReady(ctx context.Context, spec ArtifactCreateSpec, artifactID string) error {
+	tx, err := s.pg.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Canonical lock order: ALWAYS lock public.cases before public.artifacts so
+	// audit_artifact -> activity_events FK cannot deadlock with concurrent reservations.
+	var caseStatus string
+	err = tx.QueryRow(ctx, `
+		SELECT status::text FROM public.cases WHERE id = $1 AND owner_id = $2 FOR UPDATE
+	`, spec.CaseID, spec.OwnerID).Scan(&caseStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if caseStatus == string(domain.StatusCompleted) || caseStatus == string(domain.StatusFailed) || caseStatus == string(domain.StatusBlocked) {
+		return domain.ErrConflict
+	}
 
 	if spec.RunID != "" {
 		var runActive bool
-		if err := tx2.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			SELECT EXISTS (
 				SELECT 1 FROM public.agent_runs
 				WHERE id = $1 AND case_id = $2 AND status = 'running'
 			)
 		`, spec.RunID, spec.CaseID).Scan(&runActive); err != nil {
-			_ = spec.ObjectStore.Remove(context.Background(), rec.ObjectKey)
-			return domain.ArtifactRecord{}, err
+			return err
 		}
 		if !runActive {
-			_ = spec.ObjectStore.Remove(context.Background(), rec.ObjectKey)
-			_, _ = s.pg.pool.Exec(context.Background(), `DELETE FROM public.artifacts WHERE id = $1 AND storage_state = 'pending'`, rec.ID)
-			return domain.ArtifactRecord{}, domain.ErrConflict
+			return domain.ErrConflict
 		}
 	}
 
-	cmd, err := tx2.Exec(ctx, `
+	cmd, err := tx.Exec(ctx, `
 		UPDATE public.artifacts
 		SET storage_state = 'ready'
 		WHERE id = $1 AND case_id = $2 AND storage_state = 'pending'
-	`, rec.ID, spec.CaseID)
-	if err != nil || cmd.RowsAffected() != 1 {
-		_ = spec.ObjectStore.Remove(context.Background(), rec.ObjectKey)
-		if err != nil {
-			return domain.ArtifactRecord{}, fmt.Errorf("store: error marcando documento como listo: %w", err)
-		}
-		return domain.ArtifactRecord{}, domain.ErrConflict
+	`, artifactID, spec.CaseID)
+	if err != nil {
+		return fmt.Errorf("store: error marcando documento como listo: %w", err)
+	}
+	if cmd.RowsAffected() != 1 {
+		return domain.ErrConflict
 	}
 
-	if err := tx2.Commit(ctx); err != nil {
-		_ = spec.ObjectStore.Remove(context.Background(), rec.ObjectKey)
-		return domain.ArtifactRecord{}, err
-	}
-
-	rec.StorageState = "ready"
-	return rec, nil
+	return tx.Commit(ctx)
 }

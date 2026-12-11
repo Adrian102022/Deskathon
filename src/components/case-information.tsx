@@ -1,6 +1,7 @@
 import { CaseDocumentForm } from "@/components/case-document-form";
 import { InformationResponseForm } from "@/components/information-response-form";
 import { Disclosure, Panel, StatusBadge } from "@/components/procedure-ui";
+import { ResumeRetryBanner } from "@/components/resume-retry-banner";
 import type { InformationRequest } from "@/features/cases/information";
 import type { StoredCaseFile } from "@/features/cases/overview";
 
@@ -54,6 +55,13 @@ export function CaseInformation({
             <InformationResponseForm caseId={caseId} request={request} files={files} />
           </article>
         ))}
+
+      {canRespond && pending.length === 0 && submitted.length > 0 && (
+        <ResumeRetryBanner
+          caseId={caseId}
+          initialNotice="Tu respuesta ya quedó guardada, pero el trámite todavía espera reanudarse."
+        />
+      )}
 
       {!canRespond && pending.length > 0 && (
         <p className="text-sm text-muted">

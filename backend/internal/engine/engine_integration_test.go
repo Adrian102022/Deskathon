@@ -22,10 +22,13 @@ func openTestDB(t *testing.T) *store.Postgres {
 	t.Helper()
 	dbURL := os.Getenv("EXPEDIA_TEST_DATABASE_URL")
 	if dbURL == "" {
-		dbURL = os.Getenv("DATABASE_URL")
+		if os.Getenv("DATABASE_URL") != "" {
+			t.Fatal("seguridad de pruebas: configura EXPEDIA_TEST_DATABASE_URL apuntando a una base aislada (p. ej. expedia_test); las pruebas no pueden usar DATABASE_URL compartida")
+		}
+		t.Skip("omitida: configura EXPEDIA_TEST_DATABASE_URL (p. ej. .../expedia_test) para ejecutar pruebas de integración")
 	}
-	if dbURL == "" {
-		t.Skip("omitida: configura EXPEDIA_TEST_DATABASE_URL o DATABASE_URL para ejecutar pruebas del motor contra PostgreSQL")
+	if err := store.RequireIsolatedTestDatabaseURL(dbURL); err != nil {
+		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

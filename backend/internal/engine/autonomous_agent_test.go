@@ -230,10 +230,13 @@ func TestAutonomousAgent_PilotGraduateScholarshipLifecycleAndPersistence(t *test
 		// Run 1, Step 3: create initial workplan PDF + request missing university/program details.
 		{toolCalls: []map[string]any{
 			makeToolCall("c4", "create_artifact", map[string]any{
-				"title":     "Plan inicial para beca de posgrado",
-				"file_name": "plan-beca-posgrado.pdf",
-				"kind":      "report",
-				"content":   "Documentos revisados: constancia de estudios (promedio 9.3).\nPendiente: confirmar institución, programa y convocatoria específica.\nNo se han enviado formularios externos.",
+				"title":        "Plan inicial para beca de posgrado",
+				"file_name":    "plan-beca-posgrado.pdf",
+				"kind":         "report",
+				"objective":    "Organizar los requisitos iniciales de la beca.",
+				"summary":      "Se revisó la constancia de estudios (promedio 9.3). Falta confirmar institución y programa.",
+				"requirements": []string{"CURP vigente", "Constancia de estudios"},
+				"next_steps":   []string{"Confirmar universidad y programa", "Revisar convocatoria"},
 			}),
 			makeToolCall("c5", "request_information", map[string]any{
 				"question":      "¿A qué universidad, programa de posgrado y convocatoria específica deseas postular?",
@@ -248,10 +251,15 @@ func TestAutonomousAgent_PilotGraduateScholarshipLifecycleAndPersistence(t *test
 		// Run 2, Step 2: create updated checklist PDF & finish planning stage.
 		{toolCalls: []map[string]any{
 			makeToolCall("c7", "create_artifact", map[string]any{
-				"title":     "Lista de verificación beca UNAM",
-				"file_name": "lista-verificacion-beca.pdf",
-				"kind":      "report",
-				"content":   "Programa confirmado: Maestría en Ciencias, UNAM, convocatoria nacional.\nDocumentos actuales: constancia de estudios.\nSiguiente paso: subir tu CURP en PDF y confirmar carta de aceptación.",
+				"title":        "Lista de verificación beca UNAM",
+				"institution":  "Universidad Nacional Autónoma de México",
+				"program":      "Maestría en Ciencias",
+				"objective":    "Preparar expediente completo para postulación.",
+				"summary":      "Programa confirmado en la UNAM. Constancia revisada; pendiente subir CURP en PDF.",
+				"requirements": []string{"CURP en PDF", "Constancia de estudios", "Carta de aceptación"},
+				"next_steps":   []string{"Subir CURP en PDF", "Confirmar fechas de convocatoria"},
+				"file_name":    "lista-verificacion-beca.pdf",
+				"kind":         "report",
 			}),
 			makeToolCall("c8", "finish_task", map[string]any{
 				"summary": "Se revisó tu constancia, se registró tu programa destino y se guardó tu plan actualizado de beca de posgrado.",
@@ -628,5 +636,143 @@ func TestAutonomousAgent_UserIsolationAndUnauthorizedToolsBlocked(t *testing.T) 
 	}
 	if !strings.Contains(joined, bob.caseID) {
 		t.Fatalf("expected Bob's legitimate context to succeed, got: %s", joined)
+	}
+}
+
+// Presupuesto global de contexto (AGENT_MAX_INPUT_CHARS):
+// No envía la solicitud al proveedor, no trunca silenciosamente y registra un error claro al usuario.
+func TestAutonomousAgent_EnforcesGlobalInputContextBudget(t *testing.T) {
+	pg := openTestDB(t)
+	ctx := context.Background()
+	mem := storage.NewMemoryObjectStore()
+	f := createFixture(t, pg, "Necesito revisar mi expediente con documentación extensa para beca de posgrado.")
+
+	// Seed a large PDF so reading it pushes accumulated context over a tight MaxInputChars budget.
+	largeText := strings.Repeat("Constancia académica detallada con historial de materias aprobadas. ", 60)
+	largePDF := storage.GenerateSimplePDF("Historial Extenso", largeText)
+	docID := seedReadyDocument(t, pg, mem, f, "historial_extenso.pdf", largePDF)
+
+	turns := []scriptedOpenRouterTurn{
+		// Step 1 fits within budget and requests reading the large PDF.
+		{toolCalls: []map[string]any{
+			makeToolCall("doc1", "read_document", map[string]any{"document_id": docID}),
+		}},
+		// Step 2 must NEVER be called because accumulated tool output exceeds MaxInputChars.
+		{toolCalls: []map[string]any{
+			makeToolCall("fin", "finish_task", map[string]any{"summary": "no debería ejecutarse"}),
+		}},
+	}
+	mockSrv, callCount := startMockOpenRouterServer(t, turns, nil)
+	defer mockSrv.Close()
+
+	caseStore, _, pool, _ := newAutonomousTestStack(t, pg, mem, mockSrv.URL, engine.AgentConfig{
+		Model:           "qwen/qwen4-35b-a3b",
+		MaxSteps:        5,
+		MaxModelCalls:   5,
+		MaxOutputTokens: 800,
+		MaxInputChars:   3500, // Enough for Step 1 (~1800 chars), exceeded once large PDF tool result is added (~6000 chars).
+		CallTimeout:     5 * time.Second,
+	}, 1)
+
+	_, _ = caseStore.StartCase(ctx, f.caseID, f.userID)
+	claimed, err := pool.RunOnce(ctx, "budget-worker")
+	if err != nil || !claimed {
+		t.Fatalf("RunOnce failed: claimed=%v err=%v", claimed, err)
+	}
+
+	if callCount.Load() != 1 {
+		t.Fatalf("expected strictly 1 model call (Step 2 blocked before HTTP request), got %d", callCount.Load())
+	}
+
+	rt, _ := caseStore.GetCaseRuntime(ctx, f.caseID, f.userID)
+	if rt.Status != domain.StatusFailed {
+		t.Fatalf("expected case status failed on context budget exceeded, got %s", rt.Status)
+	}
+
+	events, err := caseStore.ListActivityEvents(ctx, f.caseID, f.userID, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundBudgetMsg := false
+	for _, ev := range events {
+		if ev.Kind == "agent.failed" && strings.Contains(ev.Message, "Reduce o divide") {
+			foundBudgetMsg = true
+			break
+		}
+	}
+	if !foundBudgetMsg {
+		t.Fatalf("expected agent.failed event instructing user to reduce/split documents, got %+v", events)
+	}
+}
+
+// Rechazo de JSON truncado + deduplicación idempotente de artefactos (sin archivos corruptos ni duplicados).
+func TestAutonomousAgent_TruncatedArtifactRejectedAndNoDuplicateArtifacts(t *testing.T) {
+	pg := openTestDB(t)
+	ctx := context.Background()
+	mem := storage.NewMemoryObjectStore()
+	f := createFixture(t, pg, "Preparar plan de beca Maestría en Física UNAM.")
+
+	validArgs := map[string]any{
+		"title":        "Plan beca UNAM",
+		"institution":  "Universidad Nacional Autónoma de México",
+		"program":      "Maestría en Física",
+		"objective":    "Reunir requisitos para postulación.",
+		"summary":      "Plan inicial estructurado para Maestría en Física en la UNAM.",
+		"requirements": []string{"CURP", "Constancia de estudios"},
+		"next_steps":   []string{"Verificar convocatoria vigente"},
+		"file_name":    "plan-beca-unam.pdf",
+		"kind":         "report",
+	}
+
+	turns := []scriptedOpenRouterTurn{
+		// Step 1: truncated JSON on create_artifact -> must be rejected cleanly with 0 files persisted.
+		{toolCalls: []map[string]any{
+			{
+				"id":   "trunc1",
+				"type": "function",
+				"function": map[string]any{
+					"name":      "create_artifact",
+					"arguments": `{"title":"Plan beca UNAM","summary":"Resumen incompleto sin cerrar`,
+				},
+			},
+		}},
+		// Step 2: identical valid structured create_artifact called TWICE -> strictly 1 artifact persisted (idempotent).
+		{toolCalls: []map[string]any{
+			makeToolCall("ok1", "create_artifact", validArgs),
+			makeToolCall("ok2", "create_artifact", validArgs),
+			makeToolCall("fin", "finish_task", map[string]any{"summary": "Plan guardado sin duplicados."}),
+		}},
+	}
+	mockSrv, _ := startMockOpenRouterServer(t, turns, nil)
+	defer mockSrv.Close()
+
+	caseStore, _, pool, _ := newAutonomousTestStack(t, pg, mem, mockSrv.URL, engine.AgentConfig{
+		Model:           "qwen/qwen4-35b-a3b",
+		MaxSteps:        3,
+		MaxModelCalls:   3,
+		MaxOutputTokens: 1000,
+		MaxInputChars:   8000,
+		CallTimeout:     5 * time.Second,
+	}, 1)
+
+	_, _ = caseStore.StartCase(ctx, f.caseID, f.userID)
+	claimed, err := pool.RunOnce(ctx, "dedupe-worker")
+	if err != nil || !claimed {
+		t.Fatalf("RunOnce failed: claimed=%v err=%v", claimed, err)
+	}
+
+	var count int
+	var objectKey string
+	_ = pg.Pool().QueryRow(ctx, `SELECT count(*)::int FROM public.artifacts WHERE case_id = $1 AND storage_state = 'ready'`, f.caseID).Scan(&count)
+	if count != 1 {
+		t.Fatalf("expected strictly 1 ready artifact (truncated rejected + duplicate deduplicated), got %d", count)
+	}
+	_ = pg.Pool().QueryRow(ctx, `SELECT object_key FROM public.artifacts WHERE case_id = $1 AND storage_state = 'ready' LIMIT 1`, f.caseID).Scan(&objectKey)
+	pdfBytes, err := mem.Download(ctx, objectKey)
+	if err != nil {
+		t.Fatalf("failed downloading artifact PDF: %v", err)
+	}
+	if err := storage.ValidatePDFBytes(pdfBytes); err != nil {
+		t.Fatalf("generated artifact PDF failed validation: %v", err)
 	}
 }

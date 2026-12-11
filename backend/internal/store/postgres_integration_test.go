@@ -11,13 +11,32 @@ import (
 	"github.com/Adrian102022/Deskathon/backend/internal/domain"
 )
 
+func TestRequireIsolatedTestDatabaseURL(t *testing.T) {
+	if err := RequireIsolatedTestDatabaseURL("postgres://postgres:postgres@127.0.0.1:55322/expedia_test?sslmode=disable"); err != nil {
+		t.Fatalf("esperada URL de pruebas válida, error: %v", err)
+	}
+	for _, bad := range []string{
+		"",
+		"postgres://postgres:postgres@127.0.0.1:55322/postgres?sslmode=disable",
+		"postgres://postgres:postgres@127.0.0.1:55322/production",
+		"postgres://postgres:postgres@127.0.0.1:55322/expedia_dev",
+	} {
+		if err := RequireIsolatedTestDatabaseURL(bad); err == nil {
+			t.Fatalf("se esperaba rechazo de seguridad para %q", bad)
+		}
+	}
+}
+
 func TestPostgresIntegrationExistingSchemaAndOwnershipRead(t *testing.T) {
 	dbURL := os.Getenv("EXPEDIA_TEST_DATABASE_URL")
 	if dbURL == "" {
-		dbURL = os.Getenv("DATABASE_URL")
+		if os.Getenv("DATABASE_URL") != "" {
+			t.Fatal("seguridad de pruebas: configura EXPEDIA_TEST_DATABASE_URL apuntando a una base aislada (p. ej. expedia_test); las pruebas no pueden usar DATABASE_URL compartida")
+		}
+		t.Skip("omitida: configura EXPEDIA_TEST_DATABASE_URL (p. ej. .../expedia_test) para ejecutar pruebas contra PostgreSQL")
 	}
-	if dbURL == "" {
-		t.Skip("omitida: configura EXPEDIA_TEST_DATABASE_URL o DATABASE_URL para ejecutar pruebas contra PostgreSQL")
+	if err := RequireIsolatedTestDatabaseURL(dbURL); err != nil {
+		t.Fatal(err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

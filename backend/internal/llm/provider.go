@@ -18,6 +18,14 @@ type ResponseFormat struct {
 	JSONSchema map[string]any `json:"json_schema,omitempty"`
 }
 
+// ReasoningConfig maps directly to OpenRouter's unified "reasoning" request object.
+// See https://openrouter.ai/docs/use-cases/reasoning-tokens
+type ReasoningConfig struct {
+	Effort  string `json:"effort,omitempty"`
+	Enabled *bool  `json:"enabled,omitempty"`
+	Exclude bool   `json:"exclude,omitempty"`
+}
+
 // Message represents a single turn in an internal agent conversation.
 type Message struct {
 	Role       string
@@ -36,6 +44,7 @@ type CompletionRequest struct {
 	MaxTokens      int
 	Temperature    *float64
 	ResponseFormat *ResponseFormat
+	Reasoning      *ReasoningConfig
 }
 
 // ToolCall represents a structured tool invocation proposed by a model.

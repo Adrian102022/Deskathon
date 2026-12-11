@@ -43,11 +43,20 @@ func TestLoadValidDefaultsAndOverrides(t *testing.T) {
 	if cfg.OpenRouterBaseURL != "https://openrouter.ai/api/v1" {
 		t.Fatalf("unexpected OpenRouter base URL: %q", cfg.OpenRouterBaseURL)
 	}
-	if cfg.OpenRouterMaxOutputToken != 1200 {
-		t.Fatalf("expected default OPENROUTER_MAX_OUTPUT_TOKENS 1200, got %d", cfg.OpenRouterMaxOutputToken)
+	if cfg.OpenRouterMaxOutputToken != 800 {
+		t.Fatalf("expected default OPENROUTER_MAX_OUTPUT_TOKENS 800, got %d", cfg.OpenRouterMaxOutputToken)
 	}
-	if cfg.AgentMaxSteps != 6 || cfg.AgentMaxModelCalls != 6 {
-		t.Fatalf("expected default steps/calls 6/6, got %d/%d", cfg.AgentMaxSteps, cfg.AgentMaxModelCalls)
+	if cfg.OpenRouterMaxRetries != 0 {
+		t.Fatalf("expected default OPENROUTER_MAX_RETRIES 0, got %d", cfg.OpenRouterMaxRetries)
+	}
+	if cfg.OpenRouterReasoning != "low" {
+		t.Fatalf("expected default OPENROUTER_REASONING_EFFORT low, got %q", cfg.OpenRouterReasoning)
+	}
+	if cfg.AgentMaxSteps != 5 || cfg.AgentMaxModelCalls != 5 {
+		t.Fatalf("expected default steps/calls 5/5, got %d/%d", cfg.AgentMaxSteps, cfg.AgentMaxModelCalls)
+	}
+	if cfg.AgentMaxInputChars != 30000 {
+		t.Fatalf("expected default AGENT_MAX_INPUT_CHARS 30000, got %d", cfg.AgentMaxInputChars)
 	}
 	if cfg.OpenRouterModel != "" {
 		t.Fatalf("expected no hardcoded default model, got %q", cfg.OpenRouterModel)
@@ -125,6 +134,54 @@ func TestLoadValidationErrors(t *testing.T) {
 				"OPENROUTER_BASE_URL": "ftp://invalid.local",
 			},
 		},
+		{
+			name: "negative openrouter max retries",
+			env: map[string]string{
+				"DATABASE_URL":           "postgres://u:p@localhost:5432/db",
+				"SUPABASE_URL":           "http://127.0.0.1:55321",
+				"OPENROUTER_MAX_RETRIES": "-1",
+			},
+		},
+		{
+			name: "invalid reasoning effort",
+			env: map[string]string{
+				"DATABASE_URL":                "postgres://u:p@localhost:5432/db",
+				"SUPABASE_URL":                "http://127.0.0.1:55321",
+				"OPENROUTER_REASONING_EFFORT": "turbo",
+			},
+		},
+		{
+			name: "invalid agent max input chars",
+			env: map[string]string{
+				"DATABASE_URL":          "postgres://u:p@localhost:5432/db",
+				"SUPABASE_URL":          "http://127.0.0.1:55321",
+				"AGENT_MAX_INPUT_CHARS": "0",
+			},
+		},
+		{
+			name: "tavily provider requires api key",
+			env: map[string]string{
+				"DATABASE_URL":    "postgres://u:p@localhost:5432/db",
+				"SUPABASE_URL":    "http://127.0.0.1:55321",
+				"SEARCH_PROVIDER": "tavily",
+			},
+		},
+		{
+			name: "browser worker url requires internal token",
+			env: map[string]string{
+				"DATABASE_URL":       "postgres://u:p@localhost:5432/db",
+				"SUPABASE_URL":       "http://127.0.0.1:55321",
+				"BROWSER_WORKER_URL": "http://browser-worker:8090",
+			},
+		},
+		{
+			name: "browser session ttl cannot exceed 90s",
+			env: map[string]string{
+				"DATABASE_URL":        "postgres://u:p@localhost:5432/db",
+				"SUPABASE_URL":        "http://127.0.0.1:55321",
+				"BROWSER_SESSION_TTL": "120s",
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -146,6 +203,10 @@ func TestConfigLogValueRedactsSecrets(t *testing.T) {
 		"LLM_PROVIDER":              "openrouter",
 		"OPENROUTER_API_KEY":        "sk-or-v1-super-secret-openrouter-key",
 		"OPENROUTER_MODEL":          "google/gemini-2.5-flash-lite",
+		"SEARCH_PROVIDER":           "tavily",
+		"TAVILY_API_KEY":            "tvly-super-secret-tavily-key",
+		"BROWSER_WORKER_URL":        "http://browser-worker:8090",
+		"BROWSER_INTERNAL_TOKEN":    "bw-super-secret-internal-token-1234",
 	}))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -162,6 +223,8 @@ func TestConfigLogValueRedactsSecrets(t *testing.T) {
 		"sb_service_role_secret_value",
 		"jwt-hmac-secret-value",
 		"sk-or-v1-super-secret-openrouter-key",
+		"tvly-super-secret-tavily-key",
+		"bw-super-secret-internal-token-1234",
 	} {
 		if strings.Contains(out, secret) {
 			t.Fatalf("secret %q leaked into structured logs: %s", secret, out)
